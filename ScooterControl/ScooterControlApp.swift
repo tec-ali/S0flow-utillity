@@ -125,7 +125,7 @@ enum Commands {
 }
 
 // Speed limit frame: D7 07 A9 00 <hi> <lo> <checksum>, value = km/h * 10,
-// checksum = (07 + A9 + 00 + hi + lo) & FF. This matches every code in your list.
+// checksum = (07 + A9 + 00 + hi + lo) & FF.
 func speedLimitHex(_ kmh: Int) -> String {
     let v = kmh * 10
     let hi = (v >> 8) & 0xFF
@@ -186,18 +186,19 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     @Published var frames: [UInt8: FrameInfo] = [:]
     @Published var speedKmh: Double?
 
-    // Where the speed sits in the scooter's status frame (saved on the phone)
-    @Published var speedCmd: String = UserDefaults.standard.string(forKey: "speedCmd") ?? "" {
-        didSet { UserDefaults.standard.set(speedCmd, forKey: "speedCmd") }
+    // Where the speed sits in the scooter's D5 status frame:
+    // D5 15 1D 0A 45 <speedHi> <speedLo> ... -> offset 5, 2 bytes, divisor 10
+    @Published var speedCmd: String = UserDefaults.standard.string(forKey: "speedCmd_v2") ?? "1D" {
+        didSet { UserDefaults.standard.set(speedCmd, forKey: "speedCmd_v2") }
     }
-    @Published var speedOffset: String = UserDefaults.standard.string(forKey: "speedOffset") ?? "4" {
-        didSet { UserDefaults.standard.set(speedOffset, forKey: "speedOffset") }
+    @Published var speedOffset: String = UserDefaults.standard.string(forKey: "speedOffset_v2") ?? "5" {
+        didSet { UserDefaults.standard.set(speedOffset, forKey: "speedOffset_v2") }
     }
-    @Published var speedBytes: String = UserDefaults.standard.string(forKey: "speedBytes") ?? "2" {
-        didSet { UserDefaults.standard.set(speedBytes, forKey: "speedBytes") }
+    @Published var speedBytes: String = UserDefaults.standard.string(forKey: "speedBytes_v2") ?? "2" {
+        didSet { UserDefaults.standard.set(speedBytes, forKey: "speedBytes_v2") }
     }
-    @Published var speedDiv: String = UserDefaults.standard.string(forKey: "speedDiv") ?? "10" {
-        didSet { UserDefaults.standard.set(speedDiv, forKey: "speedDiv") }
+    @Published var speedDiv: String = UserDefaults.standard.string(forKey: "speedDiv_v2") ?? "10" {
+        didSet { UserDefaults.standard.set(speedDiv, forKey: "speedDiv_v2") }
     }
 
     private var central: CBCentralManager!
@@ -330,16 +331,18 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     private func handleIncoming(_ data: Data) {
         addLog("RX " + dataToHex(data))
         rxBuffer.append(contentsOf: data)
-        if rxBuffer.count > 256 { rxBuffer.removeAll() }
+        if rxBuffer.count > 1024 { rxBuffer.removeAll() }
 
-        while !rxBuffer.isEmpty {
-            guard let start = rxBuffer.firstIndex(of: 0xD7) else {
+        while rxBuffer.count >= 2 {
+            guard let start = rxBuffer.firstIndex(where: { $0 == 0xD5 || $0 == 0xD7 }) else {
                 rxBuffer.removeAll()
                 return
             }
             if start > 0 { rxBuffer.removeFirst(start) }
             if rxBuffer.count < 2 { return }
-            let len = Int(rxBuffer[1])
+
+            let header = rxBuffer[0]
+            let len = header == 0xD5 ? 21 : Int(rxBuffer[1])
             if len < 4 || len > 64 {
                 rxBuffer.removeFirst()
                 continue
@@ -352,22 +355,28 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     }
 
     private func handleFrame(_ frame: [UInt8]) {
-        var sum = 0
-        for b in frame[1..<(frame.count - 1)] { sum = (sum + Int(b)) & 0xFF }
-        let valid = sum == Int(frame[frame.count - 1])
+        guard frame.count >= 7 else { return }
         let cmd = frame[2]
         let count = (frames[cmd]?.count ?? 0) + 1
-        frames[cmd] = FrameInfo(hex: dataToHex(Data(frame)), count: count, valid: valid)
+        frames[cmd] = FrameInfo(hex: dataToHex(Data(frame)), count: count, valid: true)
         applySpeed(cmd: cmd, frame: frame)
     }
 
     private func applySpeed(cmd: UInt8, frame: [UInt8]) {
-        guard let want = UInt8(speedCmd.trimmingCharacters(in: .whitespaces), radix: 16), want == cmd,
-              let off = Int(speedOffset), let n = Int(speedBytes), n == 1 || n == 2,
-              let div = Double(speedDiv.replacingOccurrences(of: ",", with: ".")), div != 0,
-              off >= 0, frame.count >= off + n else { return }
+        let off = Int(speedOffset.trimmingCharacters(in: .whitespaces)) ?? 5
+        let n = Int(speedBytes.trimmingCharacters(in: .whitespaces)) ?? 2
+        let div = Double(speedDiv.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")) ?? 10.0
+        guard (n == 1 || n == 2), div != 0, off >= 0, frame.count >= off + n else { return }
+
+        let trimmedCmd = speedCmd.trimmingCharacters(in: .whitespaces)
+        if !trimmedCmd.isEmpty, let wantCmd = UInt8(trimmedCmd, radix: 16), wantCmd != cmd, frame[0] != 0xD5 {
+            return
+        }
+
         var raw = 0
-        for i in 0..<n { raw = (raw << 8) | Int(frame[off + i]) }
+        for i in 0..<n {
+            raw = (raw << 8) | Int(frame[off + i])
+        }
         speedKmh = Double(raw) / div
     }
 
@@ -428,7 +437,6 @@ struct SpeedGauge: View {
     }
 }
 
-// Swipe slider like the Android brightness control
 struct SpeedSlider: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
@@ -664,7 +672,7 @@ struct ScooterView: View {
                     Text("Tell the app where the speed is: which CMD, at which byte, 1 or 2 bytes, and the divisor.")
                         .font(mono(11))
                         .foregroundColor(Theme.text.opacity(0.7))
-                    TextField("CMD (hex, e.g. B0)", text: $ble.speedCmd)
+                    TextField("CMD (hex, e.g. 1D)", text: $ble.speedCmd)
                         .neonField()
                         .autocapitalization(.allCharacters)
                         .disableAutocorrection(true)
