@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreBluetooth
+import CoreLocation
 import UIKit
 import Combine
 
@@ -163,7 +164,7 @@ func spaced(_ hex: String) -> String {
     return out
 }
 
-// MARK: - Bluetooth
+// MARK: - Bluetooth & Location Ride Controller
 
 struct FrameInfo {
     var hex: String
@@ -171,7 +172,7 @@ struct FrameInfo {
     var valid: Bool
 }
 
-final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeripheralDelegate, CLLocationManagerDelegate {
     @Published var devices: [CBPeripheral] = []
     @Published var names: [UUID: String] = [:]
     @Published var rssis: [UUID: Int] = [:]
@@ -182,9 +183,22 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     @Published var log: [String] = []
     @Published var stateText = "Bluetooth starting..."
 
-    // Live data
+    // Live data & Cop Detection Ride state
     @Published var frames: [UInt8: FrameInfo] = [:]
     @Published var speedKmh: Double?
+    @Published var rideActive = false
+    @Published var isMoving = false
+    @Published var locationStatusText = "Standby (drücke Start Cop Detection Ride)"
+    @Published var lastLocationText = "Kein Standort aktiv"
+
+    // Auto-reset speed limit to 22 km/h after 10s without movement during active ride
+    private let idleResetLimit = 22
+    private let idleTimeout: TimeInterval = 10
+    private var idleSince: Date?
+    private var lastAppliedLimit: Int?
+    private var idleTimer: Timer?
+    private var lastMovementAt: Date?
+    private var previousLocation: CLLocation?
 
     // Where the speed sits in the scooter's D5 status frame:
     // D5 15 1D 0A 45 <speedHi> <speedLo> ... -> offset 5, 2 bytes, divisor 10
@@ -202,6 +216,8 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     }
 
     private var central: CBCentralManager!
+    private var locationManager: CLLocationManager!
+    private var bgTask: UIBackgroundTaskIdentifier = .invalid
     private var wantConnected = false
     private var rxBuffer: [UInt8] = []
 
@@ -210,6 +226,125 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
     override init() {
         super.init()
         central = CBCentralManager(delegate: self, queue: nil)
+        locationManager = CLLocationManager()
+        locationManager.delegate = self
+        locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+        locationManager.distanceFilter = kCLDistanceFilterNone
+        locationManager.pausesLocationUpdatesAutomatically = false
+        startIdleWatchdog()
+    }
+
+    func requestLocationPermissions() {
+        locationManager.requestWhenInUseAuthorization()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            self?.locationManager.requestAlwaysAuthorization()
+        }
+    }
+
+    func startCopDetectionRide() {
+        rideActive = true
+        idleSince = Date()
+        previousLocation = nil
+        locationStatusText = "Aktiv (Vordergrund & Hintergrund)"
+        addLog("Cop Detection Ride gestartet -> Hintergrund-Tracking aktiv")
+
+        beginBackgroundKeepAlive()
+        requestLocationPermissions()
+        if CLLocationManager.locationServicesEnabled() {
+            locationManager.allowsBackgroundLocationUpdates = true
+            locationManager.pausesLocationUpdatesAutomatically = false
+            locationManager.startUpdatingLocation()
+        }
+        evaluateMovement()
+    }
+
+    func stopCopDetectionRide() {
+        rideActive = false
+        isMoving = false
+        idleSince = nil
+        previousLocation = nil
+        locationStatusText = "Gestoppt (Standby)"
+        locationManager.stopUpdatingLocation()
+        locationManager.allowsBackgroundLocationUpdates = false
+        endBackgroundKeepAlive()
+        addLog("Cop Detection Ride gestoppt -> Hintergrund-Tracking aus")
+    }
+
+    private func beginBackgroundKeepAlive() {
+        guard bgTask == .invalid else { return }
+        bgTask = UIApplication.shared.beginBackgroundTask(withName: "ScooterCopDetection") { [weak self] in
+            self?.endBackgroundKeepAlive()
+        }
+    }
+
+    private func endBackgroundKeepAlive() {
+        guard bgTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(bgTask)
+        bgTask = .invalid
+    }
+
+    private func startIdleWatchdog() {
+        idleTimer?.invalidate()
+        idleTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.checkIdleReset()
+        }
+    }
+
+    private func markMovingNow() {
+        lastMovementAt = Date()
+        isMoving = true
+        idleSince = nil
+    }
+
+    private func evaluateMovement() {
+        guard rideActive else {
+            isMoving = false
+            idleSince = nil
+            return
+        }
+        let bleSpeed = speedKmh ?? 0.0
+        let gpsMoving: Bool
+        if let lastMove = lastMovementAt {
+            gpsMoving = Date().timeIntervalSince(lastMove) < 2.0
+        } else {
+            gpsMoving = false
+        }
+
+        let movingNow = bleSpeed >= 0.5 || gpsMoving
+        if movingNow {
+            isMoving = true
+            idleSince = nil
+        } else {
+            isMoving = false
+            if idleSince == nil {
+                idleSince = Date()
+            }
+        }
+    }
+
+    private func checkIdleReset() {
+        guard rideActive else {
+            isMoving = false
+            idleSince = nil
+            return
+        }
+        evaluateMovement()
+        guard isReady, let since = idleSince else { return }
+        if Date().timeIntervalSince(since) >= idleTimeout {
+            if lastAppliedLimit != idleResetLimit {
+                send(speedLimitHex(idleResetLimit), label: "auto-reset \(idleResetLimit) km/h")
+                lastAppliedLimit = idleResetLimit
+                NotificationCenter.default.post(name: .init("AutoResetLimit"), object: idleResetLimit)
+            }
+            idleSince = Date()
+        }
+    }
+
+    func noteManualLimit(_ kmh: Int) {
+        lastAppliedLimit = kmh
+        if !isMoving {
+            idleSince = Date()
+        }
     }
 
     private func addLog(_ text: String) {
@@ -217,7 +352,56 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         if log.count > 200 { log.removeLast() }
     }
 
-    // MARK: Scanning and connecting
+    // MARK: - CLLocationManagerDelegate
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        switch manager.authorizationStatus {
+        case .authorizedAlways:
+            locationStatusText = rideActive ? "Aktiv (Always / Hintergrund)" : "Bereit (Always)"
+            if rideActive {
+                manager.allowsBackgroundLocationUpdates = true
+                manager.startUpdatingLocation()
+            }
+        case .authorizedWhenInUse:
+            locationStatusText = rideActive ? "Aktiv (Nur WhenInUse -> Always prüfen)" : "Bereit (WhenInUse)"
+            if rideActive {
+                manager.startUpdatingLocation()
+            }
+        case .denied, .restricted:
+            locationStatusText = "Standort verweigert"
+        default:
+            locationStatusText = rideActive ? "Warte auf Standortfreigabe..." : "Standby"
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard rideActive, let loc = locations.last else { return }
+        lastLocationText = String(format: "%.5f, %.5f", loc.coordinate.latitude, loc.coordinate.longitude)
+
+        var movedByGps = false
+        if loc.speed > 0.4 { // > ~1.4 km/h
+            movedByGps = true
+        }
+        if let prev = previousLocation {
+            let dist = loc.distance(from: prev)
+            let dt = max(loc.timestamp.timeIntervalSince(prev.timestamp), 0.1)
+            if dist / dt > 0.4 || dist > 1.5 {
+                movedByGps = true
+            }
+        }
+        previousLocation = loc
+
+        if movedByGps {
+            markMovingNow()
+        }
+        evaluateMovement()
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        addLog("Location error: \(error.localizedDescription)")
+    }
+
+    // MARK: - Scanning and connecting
 
     func startScan() {
         guard central.state == .poweredOn else { return }
@@ -238,6 +422,8 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         selected = nil
         frames = [:]
         speedKmh = nil
+        idleSince = rideActive ? Date() : nil
+        lastAppliedLimit = nil
         rxBuffer = []
         peripheral.delegate = self
         central.connect(peripheral)
@@ -246,6 +432,7 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
 
     func disconnect() {
         wantConnected = false
+        idleSince = nil
         if let p = connected {
             central.cancelPeripheralConnection(p)
         }
@@ -377,7 +564,12 @@ final class BLEManager: NSObject, ObservableObject, CBCentralManagerDelegate, CB
         for i in 0..<n {
             raw = (raw << 8) | Int(frame[off + i])
         }
-        speedKmh = Double(raw) / div
+        let calculated = Double(raw) / div
+        speedKmh = calculated
+        if calculated >= 0.5 && rideActive {
+            markMovingNow()
+        }
+        evaluateMovement()
     }
 
     // MARK: Sending
@@ -498,7 +690,7 @@ struct ScooterView: View {
     @StateObject private var ble = BLEManager()
     @State private var customHex = ""
     @State private var showUnnamed = false
-    @State private var limit: Double = 20
+    @State private var limit: Double = 22
     @State private var lastSent: Int?
     @State private var blink = true
 
@@ -534,6 +726,7 @@ struct ScooterView: View {
             ScrollView {
                 VStack(spacing: 18) {
                     header
+                    copDetectionCard
                     connectionCard
                     if ble.connected != nil {
                         characteristicCard
@@ -551,6 +744,12 @@ struct ScooterView: View {
         }
         .preferredColorScheme(.dark)
         .onReceive(cursorTimer) { _ in blink.toggle() }
+        .onReceive(NotificationCenter.default.publisher(for: .init("AutoResetLimit"))) { note in
+            if let v = note.object as? Int {
+                limit = Double(v)
+                lastSent = v
+            }
+        }
     }
 
     private var header: some View {
@@ -566,6 +765,31 @@ struct ScooterView: View {
             Spacer()
         }
         .padding(.top, 6)
+    }
+
+    private var copDetectionCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionTitle("Cop Detection Ride")
+            Text(ble.rideActive
+                 ? (ble.isMoving ? "Status: BEWEGUNG ERKANNT (Hintergrund aktiv)" : "Status: STILLSTAND (10s Reset auf 22 km/h läuft)")
+                 : "Status: INAKTIV – erst starten, um Bewegung & Hintergrund zu aktivieren")
+                .font(mono(12, bold: true))
+                .foregroundColor(ble.rideActive ? Theme.primary : Theme.text)
+
+            Text("Standort: \(ble.locationStatusText) · \(ble.lastLocationText)")
+                .font(mono(11))
+                .foregroundColor(Theme.text.opacity(0.8))
+
+            Button(ble.rideActive ? "Stop Cop Detection Ride" : "Start Cop Detection Ride") {
+                if ble.rideActive {
+                    ble.stopCopDetectionRide()
+                } else {
+                    ble.startCopDetectionRide()
+                }
+            }
+            .buttonStyle(NeonButtonStyle())
+        }
+        .card()
     }
 
     private var connectionCard: some View {
@@ -695,6 +919,7 @@ struct ScooterView: View {
             SectionTitle("Speed limit")
             SpeedSlider(value: $limit, range: 8...30, enabled: ble.isReady) { kmh in
                 ble.send(speedLimitHex(kmh), label: "limit \(kmh) km/h")
+                ble.noteManualLimit(kmh)
                 lastSent = kmh
             }
             Text(lastSent != nil

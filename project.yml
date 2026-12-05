@@ -20,7 +20,11 @@ targets:
           - UIInterfaceOrientationPortrait
         UIBackgroundModes:
           - bluetooth-central
+          - location
         NSBluetoothAlwaysUsageDescription: "Bluetooth is used to send commands to your scooter."
+        NSLocationWhenInUseUsageDescription: "Location is used to track movement and position during your ride."
+        NSLocationAlwaysAndWhenInUseUsageDescription: "Background location keeps ride and movement detection active while the app is in the background."
+        NSLocationAlwaysUsageDescription: "Background location keeps ride and movement detection active while the app is in the background."
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
