@@ -1,0 +1,64 @@
+name: Build unsigned iOS IPA
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate app icon
+        run: python3 tools/make_icon.py ScooterControl/Assets.xcassets/AppIcon.appiconset/icon.png
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Bump version from run number
+        run: |
+          sed -i '' "s/CFBundleVersion: \"1\"/CFBundleVersion: \"${{ github.run_number }}\"/" project.yml
+          sed -i '' "s/CFBundleShortVersionString: \"1.0\"/CFBundleShortVersionString: \"1.0.${{ github.run_number }}\"/" project.yml
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build iOS app
+        run: |
+          xcodebuild \
+            -project ScooterControl.xcodeproj \
+            -scheme ScooterControl \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            BUILD_DIR=build \
+            build
+
+      - name: Package IPA archive
+        run: |
+          mkdir -p build/Payload ipa_out
+          cp -R build/Release-iphoneos/ScooterControl.app build/Payload/
+          cd build && zip -qry ../ipa_out/ScooterControl.ipa Payload
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScooterControl-1.0.${{ github.run_number }}
+          path: ipa_out/ScooterControl.ipa
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: ScooterControl v1.0.${{ github.run_number }}
+          files: ipa_out/ScooterControl.ipa
