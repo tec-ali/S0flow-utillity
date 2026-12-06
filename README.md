@@ -22,5 +22,5 @@
 
 🚀 Onboarding & Credits: Guided first-run setup, website link (tecali.de), and credits by tec-Ali.
 
-💡 Short Description (for the GitHub "About" field)
+💡 Short Description
 ⚡ Native iOS Swift app to connect, monitor, and control e-scooters via Bluetooth LE with Cop Mode, live frames, hex commands, themes, and EN/DE support.
