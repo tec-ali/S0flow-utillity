@@ -53,6 +53,27 @@ final class ScooterController: NSObject, ObservableObject {
     @Published private(set) var locState: LocState = .standby
     @Published private(set) var lastLocation = "-"
 
+    @Published private(set) var telemetry = ScooterTelemetry()
+    @Published private(set) var demoTelemetry = false
+    @Published var voltCmd: String
+    @Published var voltOffset: String
+    @Published var voltBytes: String
+    @Published var voltDiv: String
+    @Published var curCmd: String
+    @Published var curOffset: String
+    @Published var curBytes: String
+    @Published var curDiv: String
+    @Published var curSigned: Bool
+
+    /// Modell, nach dem sich der km/h-Bereich richtet (zuletzt benutzter Roller).
+    @Published private(set) var model: ScooterModel
+    /// Gespeichertes Modell des gerade verbundenen Geräts, nil wenn unbekannt.
+    @Published private(set) var connectedModel: ScooterModel? = nil
+    @Published private(set) var needsModelPick = false
+    @Published private(set) var suggestedModel: ScooterModel? = nil
+    @Published private(set) var savedScooters: [SavedScooter] = []
+    @Published private(set) var connectedId: String? = nil
+
     private var central: CBCentralManager?
     private var pendingScan = false
     private var known: [UUID: CBPeripheral] = [:]
@@ -86,6 +107,10 @@ final class ScooterController: NSObject, ObservableObject {
     private var connectTimer: Timer?
     private var writeTimer: Timer?
     private var reconnectWork: DispatchWorkItem?
+    private var demoTimer: Timer?
+    private var demoV: Float = 41.2
+    private var demoA: Float = 2.0
+    private var pendingSaved: SavedScooter?
 
     private static let skipServices: Set<CBUUID> = [CBUUID(string: "1800"), CBUUID(string: "1801")]
 
@@ -98,10 +123,22 @@ final class ScooterController: NSObject, ObservableObject {
         _speedOffset = Published(initialValue: d.string(forKey: "speedOffset") ?? "5")
         _speedBytes = Published(initialValue: d.string(forKey: "speedBytes") ?? "2")
         _speedDiv = Published(initialValue: d.string(forKey: "speedDiv") ?? "10")
-        _limitValue = Published(initialValue: clampInt(d.object(forKey: "limitValue") as? Int ?? 22, SPEED_MIN, SPEED_MAX))
+        _voltCmd = Published(initialValue: d.string(forKey: "voltCmd") ?? "")
+        _voltOffset = Published(initialValue: d.string(forKey: "voltOffset") ?? "5")
+        _voltBytes = Published(initialValue: d.string(forKey: "voltBytes") ?? "2")
+        _voltDiv = Published(initialValue: d.string(forKey: "voltDiv") ?? "100")
+        _curCmd = Published(initialValue: d.string(forKey: "curCmd") ?? "")
+        _curOffset = Published(initialValue: d.string(forKey: "curOffset") ?? "7")
+        _curBytes = Published(initialValue: d.string(forKey: "curBytes") ?? "2")
+        _curDiv = Published(initialValue: d.string(forKey: "curDiv") ?? "100")
+        _curSigned = Published(initialValue: d.object(forKey: "curSigned") as? Bool ?? true)
+        let m = ScooterModels.byId(d.string(forKey: "lastModelId")) ?? ScooterModels.generic
+        _model = Published(initialValue: m)
+        _limitValue = Published(initialValue: clampInt(d.object(forKey: "limitValue") as? Int ?? 22, m.minKmh, m.maxKmh))
         _idleTimeoutSec = Published(initialValue: clampInt(d.object(forKey: "idleTimeoutSec") as? Int ?? 25, 1, 120))
-        _autoResetKmh = Published(initialValue: clampInt(d.object(forKey: "autoResetKmh") as? Int ?? 22, SPEED_MIN, SPEED_MAX))
+        _autoResetKmh = Published(initialValue: clampInt(d.object(forKey: "autoResetKmh") as? Int ?? 22, m.minKmh, m.maxKmh))
         super.init()
+        savedScooters = loadSavedScooters()
         location.delegate = self
     }
 
@@ -134,8 +171,125 @@ final class ScooterController: NSObject, ObservableObject {
             self.publishPending = false
             self.frames = self.framesBuf
             self.logLines = self.logBuf
-            self.devices = self.found.values.sorted { $0.rssi > $1.rssi }
+            let mine = Set(self.savedScooters.map { $0.deviceId })
+            self.devices = self.found.values.sorted { a, b in
+                let am = mine.contains(a.id.uuidString)
+                let bm = mine.contains(b.id.uuidString)
+                if am != bm { return am }
+                return a.rssi > b.rssi
+            }
         }
+    }
+
+    // MARK: Gemerkte E-Roller
+
+    private func loadSavedScooters() -> [SavedScooter] {
+        let ids = defaults.stringArray(forKey: "savedIds") ?? []
+        return ids.compactMap { i -> SavedScooter? in
+            guard let mid = defaults.string(forKey: "model_" + i) else { return nil }
+            return SavedScooter(deviceId: i, modelId: mid, btName: defaults.string(forKey: "btname_" + i))
+        }
+        .sorted { $0.model.fullName < $1.model.fullName }
+    }
+
+    func savedFor(_ id: UUID) -> SavedScooter? {
+        let s = id.uuidString
+        return savedScooters.first { $0.deviceId == s }
+    }
+
+    private func applyModel(_ m: ScooterModel) {
+        model = m
+        defaults.set(m.id, forKey: "lastModelId")
+        let l = clampInt(limitValue, m.minKmh, m.maxKmh)
+        if l != limitValue {
+            limitValue = l
+            defaults.set(l, forKey: "limitValue")
+        }
+        let r = clampInt(autoResetKmh, m.minKmh, m.maxKmh)
+        if r != autoResetKmh { setAutoReset(r) }
+    }
+
+    /// Merkt sich, welcher E-Roller hinter dem verbundenen Bluetooth-Gerät steckt.
+    func assignModel(_ m: ScooterModel) {
+        guard let id = connectedId else { return }
+        var ids = defaults.stringArray(forKey: "savedIds") ?? []
+        if !ids.contains(id) { ids.append(id) }
+        defaults.set(ids, forKey: "savedIds")
+        defaults.set(m.id, forKey: "model_" + id)
+        if let bt = deviceName { defaults.set(bt, forKey: "btname_" + id) }
+        savedScooters = loadSavedScooters()
+        connectedModel = m
+        needsModelPick = false
+        applyModel(m)
+        log("Saved " + String(id.prefix(8)) + " as " + m.fullName)
+    }
+
+    func changeModel() {
+        if connectedId != nil { needsModelPick = true }
+    }
+
+    func forgetScooter(_ id: String) {
+        var ids = defaults.stringArray(forKey: "savedIds") ?? []
+        ids.removeAll { $0 == id }
+        defaults.set(ids, forKey: "savedIds")
+        defaults.removeObject(forKey: "model_" + id)
+        defaults.removeObject(forKey: "btname_" + id)
+        savedScooters = loadSavedScooters()
+        if connectedId == id {
+            connectedModel = nil
+            needsModelPick = link == .connected
+        }
+        log("Forgot " + String(id.prefix(8)))
+    }
+
+    /// Verbindet direkt mit einem gespeicherten Roller, ohne erst die ganze Liste zu durchsuchen.
+    func connectSaved(_ s: SavedScooter) {
+        guard link == .offline || link == .scanning else { return }
+        guard let uuid = UUID(uuidString: s.deviceId) else { return }
+        guard let c = central else {
+            pendingSaved = s
+            central = CBCentralManager(delegate: self, queue: nil)
+            return
+        }
+        switch c.state {
+        case .poweredOn: break
+        case .unauthorized: notice = .noPermission; return
+        case .unknown, .resetting: pendingSaved = s; return
+        default: notice = .btOff; return
+        }
+        if known[uuid] == nil, let p = c.retrievePeripherals(withIdentifiers: [uuid]).first {
+            known[uuid] = p
+        }
+        guard known[uuid] != nil else {
+            log("ERR saved scooter not found, search again")
+            notice = .connectFailed
+            noticeCode = -4
+            return
+        }
+        connect(found[uuid] ?? FoundDevice(id: uuid, name: s.btName, rssi: 0))
+    }
+
+    // MARK: Testdaten
+
+    func setDemo(_ on: Bool) {
+        demoTelemetry = on
+        demoTimer?.invalidate()
+        demoTimer = nil
+        if on {
+            demoTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.demoStep() }
+            demoStep()
+            log("Demo telemetry on")
+        } else {
+            telemetry = ScooterTelemetry()
+            log("Demo telemetry off")
+        }
+    }
+
+    private func demoStep() {
+        guard demoTelemetry else { return }
+        demoA = min(max(demoA + (Float.random(in: 0..<1) - 0.45) * 2.5, -3), 18)
+        demoV = min(max(demoV - demoA * 0.004 + (Float.random(in: 0..<1) - 0.5) * 0.1, 33), 42)
+        telemetry = ScooterTelemetry(voltageV: demoV, currentA: demoA)
     }
 
     // MARK: Scannen
@@ -191,7 +345,10 @@ final class ScooterController: NSObject, ObservableObject {
         resetSession()
         current = p
         p.delegate = self
-        deviceName = p.name ?? found[p.identifier]?.name ?? String(p.identifier.uuidString.prefix(8))
+        deviceName = p.name ?? found[p.identifier]?.name ?? savedFor(p.identifier)?.btName ?? String(p.identifier.uuidString.prefix(8))
+        connectedId = p.identifier.uuidString
+        connectedModel = savedFor(p.identifier)?.model
+        needsModelPick = false
         link = .connecting
         connectTimer?.invalidate()
         connectTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
@@ -209,6 +366,7 @@ final class ScooterController: NSObject, ObservableObject {
         closePeripheral()
         resetSession()
         reconnectAttempt = 0
+        needsModelPick = false
         link = .offline
         log("Disconnected")
     }
@@ -228,6 +386,7 @@ final class ScooterController: NSObject, ObservableObject {
         framesBuf.removeAll()
         frames = [:]
         speedKmh = nil
+        if !demoTelemetry { telemetry = ScooterTelemetry() }
         ready = false
         selectedChar = nil
         selectedCharKey = nil
@@ -245,6 +404,7 @@ final class ScooterController: NSObject, ObservableObject {
         let wasReady = ready
         resetSession()
         if userDisconnect {
+            needsModelPick = false
             link = .offline
             return
         }
@@ -259,6 +419,7 @@ final class ScooterController: NSObject, ObservableObject {
         } else {
             link = .offline
             reconnectAttempt = 0
+            needsModelPick = false
             notice = wasReady ? .linkLost : .connectFailed
             noticeCode = code
         }
@@ -292,6 +453,14 @@ final class ScooterController: NSObject, ObservableObject {
         reconnectAttempt = 0
         ready = chosen != nil
         link = .connected
+        if let km = connectedModel {
+            applyModel(km)
+            needsModelPick = false
+            log("Known scooter: " + km.fullName)
+        } else {
+            suggestedModel = ScooterModels.guess(deviceName)
+            needsModelPick = true
+        }
         if ready {
             notice = nil
             log("Ready")
@@ -336,7 +505,7 @@ final class ScooterController: NSObject, ObservableObject {
     }
 
     func setSpeedLimit(_ kmh: Int, auto: Bool = false) {
-        let v = clampInt(kmh, SPEED_MIN, SPEED_MAX)
+        let v = clampInt(kmh, model.minKmh, model.maxKmh)
         limitValue = v
         defaults.set(v, forKey: "limitValue")
         if sendBytes(speedLimitFrame(v), auto ? "auto limit \(v) km/h" : "limit \(v) km/h") {
@@ -386,6 +555,17 @@ final class ScooterController: NSObject, ObservableObject {
         let cmd = f[2]
         framesBuf[cmd] = FrameInfo(hex: hexBytes(f.map { UInt8($0 & 0xFF) }), count: (framesBuf[cmd]?.count ?? 0) + 1)
         schedulePublish()
+        if !demoTelemetry {
+            let vs = parseValueSource(cmd: voltCmd, offset: voltOffset, bytes: voltBytes, div: voltDiv, signed: false)
+            let cs = parseValueSource(cmd: curCmd, offset: curOffset, bytes: curBytes, div: curDiv, signed: curSigned)
+            let volt = extractValue(f, vs)
+            let cur = extractValue(f, cs)
+            if volt != nil || cur != nil {
+                let next = ScooterTelemetry(voltageV: volt.map { Float($0) } ?? telemetry.voltageV,
+                                            currentA: cur.map { Float($0) } ?? telemetry.currentA)
+                if next != telemetry { telemetry = next }
+            }
+        }
         let src = parseSpeedSource(cmd: speedCmd, offset: speedOffset, bytes: speedBytes, div: speedDiv)
         guard let v = extractSpeed(f, src) else { return }
         if speedKmh != v { speedKmh = v }
@@ -398,6 +578,15 @@ final class ScooterController: NSObject, ObservableObject {
         defaults.set(speedOffset, forKey: "speedOffset")
         defaults.set(speedBytes, forKey: "speedBytes")
         defaults.set(speedDiv, forKey: "speedDiv")
+        defaults.set(voltCmd, forKey: "voltCmd")
+        defaults.set(voltOffset, forKey: "voltOffset")
+        defaults.set(voltBytes, forKey: "voltBytes")
+        defaults.set(voltDiv, forKey: "voltDiv")
+        defaults.set(curCmd, forKey: "curCmd")
+        defaults.set(curOffset, forKey: "curOffset")
+        defaults.set(curBytes, forKey: "curBytes")
+        defaults.set(curDiv, forKey: "curDiv")
+        defaults.set(curSigned, forKey: "curSigned")
     }
 
     // MARK: Cop Detection Ride
@@ -408,7 +597,7 @@ final class ScooterController: NSObject, ObservableObject {
     }
 
     func setAutoReset(_ kmh: Int) {
-        autoResetKmh = clampInt(kmh, SPEED_MIN, SPEED_MAX)
+        autoResetKmh = clampInt(kmh, model.minKmh, model.maxKmh)
         defaults.set(autoResetKmh, forKey: "autoResetKmh")
     }
 
@@ -511,19 +700,26 @@ extension ScooterController: CBCentralManagerDelegate, CBPeripheralDelegate {
                 pendingScan = false
                 startScan()
             }
+            if let s = pendingSaved {
+                pendingSaved = nil
+                connectSaved(s)
+            }
         case .poweredOff:
             pendingScan = false
+            pendingSaved = nil
             scanTimer?.invalidate()
             if link != .offline {
                 reconnectWork?.cancel()
                 cancelTimers()
                 current = nil
                 resetSession()
+                needsModelPick = false
                 link = .offline
             }
             notice = .btOff
         case .unauthorized:
             pendingScan = false
+            pendingSaved = nil
             notice = .noPermission
         default:
             break
