@@ -66,8 +66,16 @@ struct SpeedCode: Identifiable, Equatable {
 }
 
 /// Alle km/h-Codes (fertige Frames inkl. Prüfsumme) für den Bereich des Modells.
-func speedCodes(_ model: ScooterModel) -> [SpeedCode] {
-    (model.minKmh...model.maxKmh).map { SpeedCode(kmh: $0, hex: hexData(speedLimitFrame($0))) }
+/// Höchstes Tempo im erweiterten Bereich (so weit erzeugt auch SoHacks Tempo-Befehle).
+let EXTENDED_MAX_KMH = 65
+
+/// Obergrenze für ein Modell: normal sein eigener Bereich, im erweiterten Bereich bis EXTENDED_MAX_KMH.
+func topKmh(_ model: ScooterModel, extended: Bool) -> Int {
+    extended ? max(model.maxKmh, EXTENDED_MAX_KMH) : model.maxKmh
+}
+
+func speedCodes(_ model: ScooterModel, extended: Bool = false) -> [SpeedCode] {
+    (model.minKmh...topKmh(model, extended: extended)).map { SpeedCode(kmh: $0, hex: hexData(speedLimitFrame($0))) }
 }
 
 /// Ein gemerkter E-Roller: Bluetooth-Gerät (iOS-Kennung) + gewähltes Modell.
