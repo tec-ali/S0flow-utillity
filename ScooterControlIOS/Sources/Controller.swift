@@ -37,6 +37,8 @@ final class ScooterController: NSObject, ObservableObject {
     @Published private(set) var gpsKmh: Double? = nil
     @Published private(set) var frames: [Int: FrameInfo] = [:]
     @Published private(set) var logLines: [String] = []
+    /// Nur gesendete Befehle (TX), unabhängig vom Daten-Flood der RX-Zeilen.
+    @Published private(set) var txLines: [String] = []
     @Published var speedCmd: String
     @Published var speedOffset: String
     @Published var speedBytes: String
@@ -94,6 +96,7 @@ final class ScooterController: NSObject, ObservableObject {
     private var framesBuf: [Int: FrameInfo] = [:]
     private var recentFrames: [Int: [[Int]]] = [:]
     private var logBuf: [String] = []
+    private var txBuf: [String] = []
     private var publishPending = false
     private let timeFmt: DateFormatter = {
         let f = DateFormatter()
@@ -163,14 +166,21 @@ final class ScooterController: NSObject, ObservableObject {
     // MARK: Log
 
     func log(_ line: String) {
-        logBuf.insert(timeFmt.string(from: Date()) + "  " + line, at: 0)
+        let stamped = timeFmt.string(from: Date()) + "  " + line
+        logBuf.insert(stamped, at: 0)
         if logBuf.count > 120 { logBuf.removeLast(logBuf.count - 120) }
+        if line.hasPrefix("TX") || line.hasPrefix("ERR") {
+            txBuf.insert(stamped, at: 0)
+            if txBuf.count > 60 { txBuf.removeLast(txBuf.count - 60) }
+        }
         schedulePublish()
     }
 
     func clearLog() {
         logBuf.removeAll()
+        txBuf.removeAll()
         logLines = []
+        txLines = []
     }
 
     /// Bündelt schnelle Updates, damit Notifications die Oberfläche nicht fluten.
@@ -182,6 +192,7 @@ final class ScooterController: NSObject, ObservableObject {
             self.publishPending = false
             self.frames = self.framesBuf
             self.logLines = self.logBuf
+            self.txLines = self.txBuf
             let mine = Set(self.savedScooters.map { $0.deviceId })
             self.devices = self.found.values.sorted { a, b in
                 let am = mine.contains(a.id.uuidString)

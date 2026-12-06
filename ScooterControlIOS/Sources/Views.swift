@@ -878,20 +878,27 @@ struct LogPage: View {
     @ObservedObject var ctrl: ScooterController
     @EnvironmentObject var th: ThemeStore
     let de: Bool
+    @State private var sentOnly = true
 
     var body: some View {
+        let lines = sentOnly ? ctrl.txLines : ctrl.logLines
         Reveal(index: 0) {
             Card {
+                Segmented(items: [SegItem(value: true, icon: nil, label: tr(de, "Sent", "Gesendet")),
+                                  SegItem(value: false, icon: nil, label: tr(de, "All", "Alles"))],
+                          selected: sentOnly) { v in sentOnly = v }
                 HStack {
-                    Caption("\(ctrl.logLines.count) " + tr(de, "entries", "Einträge"))
+                    Caption("\(lines.count) " + tr(de, "entries", "Einträge"))
                     Spacer()
                     Btn(text: tr(de, "Clear", "Leeren"), enabled: !ctrl.logLines.isEmpty, fill: false) { ctrl.clearLog() }
                 }
-                if ctrl.logLines.isEmpty {
-                    TText(tr(de, "Log is empty.", "Log ist leer."), size: 14, color: th.sub)
+                if lines.isEmpty {
+                    TText(sentOnly ? tr(de, "No commands sent yet.", "Noch keine Befehle gesendet.")
+                                   : tr(de, "Log is empty.", "Log ist leer."),
+                          size: 14, color: th.sub)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(ctrl.logLines.prefix(80).enumerated()), id: \.offset) { _, line in
+                    ForEach(Array(lines.prefix(80).enumerated()), id: \.offset) { _, line in
                         Text(line)
                             .font(mono(11))
                             .foregroundColor(line.contains("ERR") ? th.warn : (line.contains("TX") ? th.a : th.sub))
