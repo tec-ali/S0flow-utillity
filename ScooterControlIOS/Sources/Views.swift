@@ -673,8 +673,8 @@ struct ScooterPage: View {
                 }
             }
             Reveal(index: 2) {
-                Card(title: tr(de, "Lock", "Schloss")) {
-                    CommandGrid(items: Commands.lock, enabled: ctrl.ready, selected: nil) { ctrl.sendCmd($0) }
+                Card(title: tr(de, "Lock", "Schloss") + " · " + modelLabel(ctrl.model, de)) {
+                    CommandGrid(items: Commands.lock(for: ctrl.model.id), enabled: ctrl.ready, selected: nil) { ctrl.sendCmd($0) }
                 }
             }
         }
