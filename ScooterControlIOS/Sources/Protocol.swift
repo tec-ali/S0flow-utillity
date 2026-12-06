@@ -27,6 +27,16 @@ enum Commands {
         Cmd(name: "Lock", hex: "D707A0000101A9"),
         Cmd(name: "Unlock", hex: "D707A0000301AB"),
     ]
+    /// SO4 Pro Gen 2: kürzerer Sperr-Befehl (CMD A0, 2 Byte Nutzdaten), wie in SoHacks.
+    static let lockGen2 = [
+        Cmd(name: "Lock", hex: "D706A00001A7"),
+        Cmd(name: "Unlock", hex: "D706A00000A6"),
+    ]
+
+    /// Passende Sperr-Befehle für das gewählte Modell.
+    static func lock(for modelId: String) -> [Cmd] {
+        modelId == "so4pro2" ? lockGen2 : lock
+    }
 }
 
 let SPEED_MIN = 8
