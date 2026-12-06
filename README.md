@@ -6,6 +6,14 @@
 
 🔵 Bluetooth LE Connection: Scan for nearby devices, connect quickly, and manage Bluetooth permissions cleanly.
 
+🛴 E-Scooter Models: All SoFlow models (SO1, SO1 Pro, SO2, SO2 Air, SO2 Zero, SO3, SO3 Pro, SO4, SO4 Pro, SO4 Pro Gen 2, SO6, SO ONE, SO ONE+) plus "Other e-scooter", each with its own km/h range.
+
+💾 Remembered Scooters: After connecting you pick your model once. The app remembers that Bluetooth device and shows the model name in the search list next time, with a "My e-scooters" list for one-tap connect.
+
+🔢 km/h Codes: Ready-made speed-limit frames (with checksum) for every km/h of each model — tap to copy, or send to the connected scooter.
+
+🔋 Battery & Power: Live voltage (V), current (A) and power (W = V × A), configurable data source, plus demo data for testing without a scooter.
+
 🚨 Cop Mode: Automatically resets the speed limit when you come to a stop — optionally even in the background.
 
 🎛️ Ride Modes & Scooter Controls: Switch modes, adjust speed limits, and control core scooter settings.

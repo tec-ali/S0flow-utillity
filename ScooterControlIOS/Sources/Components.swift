@@ -185,7 +185,7 @@ struct CommandGrid: View {
 
 struct SegItem<T: Hashable>: Identifiable {
     let value: T
-    let icon: String
+    let icon: String?
     let label: String
     var id: T { value }
 }
@@ -206,8 +206,8 @@ struct Segmented<T: Hashable>: View {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { pick(item.value) }
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: item.icon)
-                        Text(item.label)
+                        if let i = item.icon { Image(systemName: i) }
+                        Text(item.label).lineLimit(1).minimumScaleFactor(0.7)
                     }
                     .font(sf(15, .semibold))
                     .foregroundColor(selected == item.value ? .white : th.text)
@@ -411,13 +411,14 @@ struct SpeedGauge: View {
     let speed: Double?
     let limit: Int
     let live: Bool
+    var gaugeMax: Double = GAUGE_MAX
     private let radius: CGFloat = 108
 
     var body: some View {
-        let frac = min(max((speed ?? 0) / GAUGE_MAX, 0), 1)
+        let frac = min(max((speed ?? 0) / gaugeMax, 0), 1)
         let over = speed != nil && (speed ?? 0) > Double(limit) + 0.5
         let arc = over ? th.warn : th.a
-        let limitFrac = min(max(Double(limit) / GAUGE_MAX, 0), 1)
+        let limitFrac = min(max(Double(limit) / gaugeMax, 0), 1)
         let tipAngle = (126 + 288 * frac) * Double.pi / 180
         ZStack {
             Circle().trim(from: 0, to: 0.8)

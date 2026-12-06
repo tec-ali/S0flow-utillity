@@ -12,7 +12,7 @@ struct ScooterControlApp: App {
 }
 
 enum Page: String, CaseIterable, Identifiable {
-    case home, connection, cop, modes, scooter, source, frames, hex, log, design, credits
+    case home, connection, cop, modes, codes, scooter, source, frames, hex, log, design, credits
     var id: String { rawValue }
 
     var icon: String {
@@ -21,6 +21,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .connection: return "antenna.radiowaves.left.and.right"
         case .cop: return "shield.fill"
         case .modes: return "slider.horizontal.3"
+        case .codes: return "list.number"
         case .scooter: return "scooter"
         case .source: return "waveform.path.ecg"
         case .frames: return "list.bullet.rectangle"
@@ -37,8 +38,9 @@ enum Page: String, CaseIterable, Identifiable {
         case .connection: return tr(de, "Connection", "Verbindung")
         case .cop: return "Cop Mode"
         case .modes: return tr(de, "Ride mode", "Fahrmodus")
+        case .codes: return "km/h-Codes"
         case .scooter: return "Scooter"
-        case .source: return tr(de, "Speed source", "Tempoquelle")
+        case .source: return tr(de, "Data sources", "Datenquellen")
         case .frames: return "Live Frames"
         case .hex: return tr(de, "Hex command", "Hex-Befehl")
         case .log: return "Log"
@@ -279,6 +281,7 @@ struct PageView: View {
         case .connection: ConnectionPage(ctrl: ctrl, de: de)
         case .cop: CopPage(ctrl: ctrl, de: de)
         case .modes: ModesPage(ctrl: ctrl, de: de)
+        case .codes: CodesPage(ctrl: ctrl, de: de)
         case .scooter: ScooterPage(ctrl: ctrl, de: de)
         case .source: SourcePage(ctrl: ctrl, de: de)
         case .frames: FramesPage(ctrl: ctrl, de: de)
@@ -298,6 +301,17 @@ struct HomePage: View {
     let de: Bool
     let go: (Page) -> Void
 
+    private var homeSubtitle: String {
+        if ctrl.link == .offline {
+            if let first = ctrl.savedScooters.first {
+                return tr(de, "Tap to connect · ", "Tippen zum Verbinden · ") + modelLabel(first.model, de)
+            }
+            return tr(de, "Tap to connect", "Tippen zum Verbinden")
+        }
+        if let m = ctrl.connectedModel { return modelLabel(m, de) + " · " + (ctrl.deviceName ?? "") }
+        return ctrl.deviceName ?? ""
+    }
+
     private var sentText: String {
         if let v = ctrl.lastSentLimit { return tr(de, "Sent: ", "Gesendet: ") + "\(v) km/h" }
         return tr(de, "No limit sent yet", "Noch kein Limit gesendet")
@@ -314,7 +328,7 @@ struct HomePage: View {
                         StatusDot(color: ctrl.ready ? th.a : th.sub, pulsing: ctrl.link == .scanning || ctrl.link == .connecting)
                         VStack(alignment: .leading, spacing: 2) {
                             TText(linkText(ctrl.link, de), size: 16, weight: .semibold)
-                            TText(ctrl.link == .offline ? tr(de, "Tap to connect", "Tippen zum Verbinden") : (ctrl.deviceName ?? ""), size: 13, color: th.sub)
+                            TText(homeSubtitle, size: 13, color: th.sub)
                                 .lineLimit(1)
                         }
                         Spacer()
@@ -328,7 +342,8 @@ struct HomePage: View {
             }
             Reveal(index: 1) {
                 Card {
-                    SpeedGauge(speed: ctrl.speedKmh, limit: ctrl.limitValue, live: ctrl.ready)
+                    SpeedGauge(speed: ctrl.speedKmh, limit: ctrl.limitValue, live: ctrl.ready,
+                               gaugeMax: max(GAUGE_MAX, Double(ctrl.model.maxKmh) + 5))
                         .frame(maxWidth: .infinity)
                     if ctrl.rideActive {
                         TText("GPS " + (ctrl.gpsKmh.map(fmt1) ?? "--") + " km/h", size: 13, color: th.sub)
@@ -338,9 +353,30 @@ struct HomePage: View {
                 }
                 .animation(pageSpring, value: ctrl.rideActive)
             }
+            if ctrl.needsModelPick {
+                Reveal(index: 1) {
+                    Button {
+                        Haptics.tap()
+                        go(.connection)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "info.circle.fill").font(.system(size: 20, weight: .semibold)).foregroundColor(th.a)
+                            TText(tr(de, "Which e-scooter is this? Tap to choose your model.", "Welcher E-Roller ist das? Tippe, um dein Modell zu wählen."),
+                                  size: 14, weight: .medium)
+                                .multilineTextAlignment(.leading)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundColor(th.sub)
+                        }
+                        .padding(16)
+                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(th.a.opacity(0.12)))
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+            Reveal(index: 2) { TelemetryCard(ctrl: ctrl, de: de) }
             Reveal(index: 2) {
-                Card(title: tr(de, "Speed limit", "Tempolimit")) {
-                    ValueSlider(value: ctrl.limitValue, minV: SPEED_MIN, maxV: SPEED_MAX, enabled: ctrl.ready, showBolt: true,
+                Card(title: tr(de, "Speed limit", "Tempolimit") + " · " + modelLabel(ctrl.model, de)) {
+                    ValueSlider(value: ctrl.limitValue, minV: ctrl.model.minKmh, maxV: ctrl.model.maxKmh, enabled: ctrl.ready, showBolt: true,
                                 format: { "\($0) km/h" }, onCommit: { ctrl.setSpeedLimit($0) })
                     TText(sentText, size: 13, color: ctrl.lastSentLimit == nil ? th.sub : th.a)
                         .id(ctrl.sentTick)
@@ -425,8 +461,45 @@ struct ConnectionPage: View {
                 .animation(pageSpring, value: link)
                 .animation(pageSpring, value: ctrl.notice)
             }
-            if link == .scanning || link == .offline {
+            if link == .connected {
                 Reveal(index: 1) {
+                    if ctrl.needsModelPick || ctrl.connectedModel == nil {
+                        Card(title: tr(de, "Which e-scooter is this?", "Welcher E-Roller ist das?")) {
+                            TText(tr(de, "Pick your model once. The app remembers this Bluetooth device and shows the model next time.",
+                                     "Wähle dein Modell einmal aus. Die App merkt sich dieses Bluetooth-Gerät und zeigt beim nächsten Mal das Modell an."),
+                                  size: 13, color: th.sub)
+                            ModelPicker(de: de, selectedId: ctrl.connectedModel?.id ?? ctrl.suggestedModel?.id,
+                                        suggestedId: ctrl.suggestedModel?.id) { m in
+                                withAnimation(pageSpring) { ctrl.assignModel(m) }
+                            }
+                        }
+                    } else if let known = ctrl.connectedModel {
+                        Card(title: tr(de, "Your e-scooter", "Dein E-Roller")) {
+                            InfoRow(label: tr(de, "Model", "Modell"), value: modelLabel(known, de))
+                            InfoRow(label: tr(de, "Speed range", "Tempobereich"), value: "\(known.minKmh)–\(known.maxKmh) km/h")
+                            InfoRow(label: "Bluetooth", value: ctrl.deviceName ?? "")
+                            Btn(text: tr(de, "Change model", "Modell ändern"), icon: "pencil") {
+                                withAnimation(pageSpring) { ctrl.changeModel() }
+                            }
+                        }
+                    }
+                }
+            }
+            if (link == .scanning || link == .offline) && !ctrl.savedScooters.isEmpty {
+                Reveal(index: 1) {
+                    Card(title: tr(de, "My e-scooters", "Meine E-Roller")) {
+                        ForEach(ctrl.savedScooters) { s in
+                            SavedRow(s: s, de: de, onConnect: { ctrl.connectSaved(s) }, onForget: {
+                                withAnimation(pageSpring) { ctrl.forgetScooter(s.deviceId) }
+                            })
+                            .transition(slide)
+                        }
+                    }
+                    .animation(pageSpring, value: ctrl.savedScooters)
+                }
+            }
+            if link == .scanning || link == .offline {
+                Reveal(index: 2) {
                     Card(title: tr(de, "Devices", "Geräte")) {
                         if ctrl.devices.isEmpty {
                             TText(link == .scanning ? tr(de, "Looking for devices… the scooter must be on.", "Suche Geräte… der Scooter muss an sein.")
@@ -434,23 +507,10 @@ struct ConnectionPage: View {
                                   size: 14, color: th.sub)
                         }
                         ForEach(ctrl.devices) { d in
-                            Button {
-                                Haptics.tap()
+                            let saved = ctrl.savedFor(d.id)
+                            DeviceRow(d: d, de: de, model: saved?.model ?? ScooterModels.guess(d.name), saved: saved != nil) {
                                 ctrl.connect(d)
-                            } label: {
-                                HStack(spacing: 12) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        TText(d.name ?? tr(de, "Unnamed", "Ohne Name"), size: 16, weight: .semibold).lineLimit(1)
-                                        TText(String(d.id.uuidString.prefix(13)), size: 12, color: th.sub)
-                                    }
-                                    Spacer()
-                                    TText("\(d.rssi) dBm", size: 12, color: th.sub)
-                                    SignalBars(rssi: d.rssi)
-                                }
-                                .padding(12)
-                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(th.raised))
                             }
-                            .buttonStyle(PressStyle())
                             .transition(slide)
                         }
                     }
@@ -458,7 +518,7 @@ struct ConnectionPage: View {
                 }
             }
             if link == .connected && ctrl.charChoices.count > 1 {
-                Reveal(index: 2) {
+                Reveal(index: 3) {
                     Card(title: tr(de, "Write characteristic", "Schreib-Characteristic")) {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                             ForEach(ctrl.charChoices) { c in
@@ -551,7 +611,7 @@ struct CopPage: View {
             }
             Reveal(index: 2) {
                 Card(title: tr(de, "Limit after reset", "Limit nach dem Reset")) {
-                    ValueSlider(value: ctrl.autoResetKmh, minV: SPEED_MIN, maxV: SPEED_MAX, height: 50, showBolt: true,
+                    ValueSlider(value: ctrl.autoResetKmh, minV: ctrl.model.minKmh, maxV: ctrl.model.maxKmh, height: 50, showBolt: true,
                                 format: { "\($0) km/h" }, onCommit: { ctrl.setAutoReset($0) })
                 }
             }
@@ -628,14 +688,67 @@ struct SourcePage: View {
                         Field(label: tr(de, "Divisor", "Teiler"), text: $ctrl.speedDiv, keyboard: .decimalPad)
                     }
                     InfoRow(label: tr(de, "Decoded now", "Aktuell gelesen"), value: (ctrl.speedKmh.map(fmt1) ?? "--") + " km/h")
-                    Btn(text: saved ? tr(de, "Saved", "Gespeichert") : tr(de, "Save", "Speichern"), icon: saved ? "checkmark" : nil, kind: .primary) {
-                        ctrl.saveSpeedSource()
-                        withAnimation(pageSpring) { saved = true }
+                    saveButton
+                }
+            }
+            Reveal(index: 1) {
+                Card(title: tr(de, "Voltage (V)", "Spannung (V)")) {
+                    TText(tr(de, "Leave CMD empty to switch it off. Value = raw / divisor.", "CMD leer lassen zum Abschalten. Wert = Rohwert / Teiler."),
+                          size: 13, color: th.sub)
+                    HStack(spacing: 10) {
+                        Field(label: "CMD (hex)", text: $ctrl.voltCmd)
+                        Field(label: "Offset", text: $ctrl.voltOffset, keyboard: .numberPad)
                     }
+                    HStack(spacing: 10) {
+                        Field(label: "Bytes (1/2)", text: $ctrl.voltBytes, keyboard: .numberPad)
+                        Field(label: tr(de, "Divisor", "Teiler"), text: $ctrl.voltDiv, keyboard: .decimalPad)
+                    }
+                    InfoRow(label: tr(de, "Read now", "Aktuell gelesen"), value: TelemetryFormatter.voltage(ctrl.telemetry))
+                }
+            }
+            Reveal(index: 2) {
+                Card(title: tr(de, "Current (A)", "Strom (A)")) {
+                    HStack(spacing: 10) {
+                        Field(label: "CMD (hex)", text: $ctrl.curCmd)
+                        Field(label: "Offset", text: $ctrl.curOffset, keyboard: .numberPad)
+                    }
+                    HStack(spacing: 10) {
+                        Field(label: "Bytes (1/2)", text: $ctrl.curBytes, keyboard: .numberPad)
+                        Field(label: tr(de, "Divisor", "Teiler"), text: $ctrl.curDiv, keyboard: .decimalPad)
+                    }
+                    Segmented(items: [SegItem(value: true, icon: nil, label: tr(de, "Signed (±)", "Mit Vorzeichen (±)")),
+                                      SegItem(value: false, icon: nil, label: tr(de, "Unsigned", "Ohne Vorzeichen"))],
+                              selected: ctrl.curSigned) { v in ctrl.curSigned = v }
+                    InfoRow(label: tr(de, "Read now", "Aktuell gelesen"), value: TelemetryFormatter.current(ctrl.telemetry))
+                    InfoRow(label: tr(de, "Power (V × A)", "Leistung (V × A)"), value: TelemetryFormatter.power(ctrl.telemetry))
+                    saveButton
+                }
+            }
+            Reveal(index: 3) {
+                Card(title: tr(de, "Test data", "Testdaten")) {
+                    TText(tr(de, "Shows simulated voltage and current so you can test the display without a scooter.",
+                             "Zeigt simulierte Spannung und Strom, damit du die Anzeige ohne Scooter testen kannst."),
+                          size: 13, color: th.sub)
+                    Segmented(items: [SegItem(value: false, icon: nil, label: tr(de, "Off", "Aus")),
+                                      SegItem(value: true, icon: nil, label: tr(de, "On", "An"))],
+                              selected: ctrl.demoTelemetry) { v in ctrl.setDemo(v) }
                 }
             }
         }
-        .onChange(of: ctrl.speedCmd + "|" + ctrl.speedOffset + "|" + ctrl.speedBytes + "|" + ctrl.speedDiv) { _ in saved = false }
+        .onChange(of: sourceKey) { _ in saved = false }
+    }
+
+    private var sourceKey: String {
+        [ctrl.speedCmd, ctrl.speedOffset, ctrl.speedBytes, ctrl.speedDiv,
+         ctrl.voltCmd, ctrl.voltOffset, ctrl.voltBytes, ctrl.voltDiv,
+         ctrl.curCmd, ctrl.curOffset, ctrl.curBytes, ctrl.curDiv, ctrl.curSigned ? "1" : "0"].joined(separator: "|")
+    }
+
+    private var saveButton: some View {
+        Btn(text: saved ? tr(de, "Saved", "Gespeichert") : tr(de, "Save", "Speichern"), icon: saved ? "checkmark" : nil, kind: .primary) {
+            ctrl.saveSpeedSource()
+            withAnimation(pageSpring) { saved = true }
+        }
     }
 }
 
