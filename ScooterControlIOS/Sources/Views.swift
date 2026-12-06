@@ -4,67 +4,71 @@ import UIKit
 @main
 struct ScooterControlApp: App {
     @StateObject private var ctrl = ScooterController()
+    @StateObject private var theme = ThemeStore()
 
     var body: some Scene {
-        WindowGroup { ContentView(ctrl: ctrl) }
+        WindowGroup { ContentView(ctrl: ctrl).environmentObject(theme) }
     }
 }
 
-struct ContentView: View {
-    @ObservedObject var ctrl: ScooterController
+enum Page: String, CaseIterable, Identifiable {
+    case home, connection, cop, modes, scooter, source, frames, hex, log, design, credits
+    var id: String { rawValue }
 
-    var body: some View {
-        let de = ctrl.de
-        ZStack {
-            Neon.bg.ignoresSafeArea()
-            AmbientBackground().ignoresSafeArea()
-            ScrollView {
-                VStack(spacing: 14) {
-                    Reveal(index: 0) { BootHeader(de: de, onToggle: { withAnimation { ctrl.toggleLang() } }) }
-                    Reveal(index: 1) { ConnectionCard(ctrl: ctrl, de: de) }
-                    Reveal(index: 2) { SpeedCard(ctrl: ctrl, de: de) }
-                    Reveal(index: 3) { ModesCard(ctrl: ctrl, de: de) }
-                    Reveal(index: 4) { ExtrasCard(ctrl: ctrl, de: de) }
-                    Reveal(index: 5) { RideCard(ctrl: ctrl, de: de) }
-                    Reveal(index: 6) { SpeedSourceCard(ctrl: ctrl, de: de) }
-                    Reveal(index: 7) { FramesCard(ctrl: ctrl, de: de) }
-                    Reveal(index: 8) { HexSendCard(ctrl: ctrl, de: de) }
-                    Reveal(index: 9) { LogCard(ctrl: ctrl, de: de) }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-                .padding(.bottom, 32)
-            }
-            .scrollDismissesKeyboard(.interactively)
+    var icon: String {
+        switch self {
+        case .home: return "speedometer"
+        case .connection: return "antenna.radiowaves.left.and.right"
+        case .cop: return "shield.fill"
+        case .modes: return "slider.horizontal.3"
+        case .scooter: return "scooter"
+        case .source: return "waveform.path.ecg"
+        case .frames: return "list.bullet.rectangle"
+        case .hex: return "chevron.left.forwardslash.chevron.right"
+        case .log: return "doc.text"
+        case .design: return "paintpalette"
+        case .credits: return "person.crop.circle"
         }
-        .preferredColorScheme(.dark)
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { BootState.played = true }
+    }
+
+    func title(_ de: Bool) -> String {
+        switch self {
+        case .home: return tr(de, "Dashboard", "Übersicht")
+        case .connection: return tr(de, "Connection", "Verbindung")
+        case .cop: return "Cop Mode"
+        case .modes: return tr(de, "Ride mode", "Fahrmodus")
+        case .scooter: return "Scooter"
+        case .source: return tr(de, "Speed source", "Tempoquelle")
+        case .frames: return "Live Frames"
+        case .hex: return tr(de, "Hex command", "Hex-Befehl")
+        case .log: return "Log"
+        case .design: return "Design"
+        case .credits: return "Credits"
         }
     }
 }
 
 func linkText(_ s: LinkState, _ de: Bool) -> String {
     switch s {
-    case .offline: return tr(de, "OFFLINE", "GETRENNT")
-    case .scanning: return tr(de, "SCANNING", "SUCHE LÄUFT")
-    case .connecting: return tr(de, "CONNECTING", "VERBINDE")
-    case .connected: return tr(de, "CONNECTED", "VERBUNDEN")
+    case .offline: return tr(de, "Disconnected", "Getrennt")
+    case .scanning: return tr(de, "Searching…", "Suche läuft…")
+    case .connecting: return tr(de, "Connecting…", "Verbinde…")
+    case .connected: return tr(de, "Connected", "Verbunden")
     }
 }
 
 func locText(_ s: LocState, _ de: Bool) -> String {
     switch s {
-    case .standby: return tr(de, "GPS standby", "GPS bereit")
+    case .standby: return tr(de, "GPS ready", "GPS bereit")
     case .active: return tr(de, "GPS active", "GPS aktiv")
-    case .noPermission: return tr(de, "GPS: no permission (BLE speed only)", "GPS: keine Berechtigung (nur BLE-Tempo)")
+    case .noPermission: return tr(de, "No location permission, Bluetooth speed only", "Keine Standort-Freigabe, nur Bluetooth-Tempo")
     }
 }
 
 func noticeText(_ n: Notice, _ code: Int, _ de: Bool) -> String {
     switch n {
     case .btOff:
-        return tr(de, "Bluetooth is off. Turn it on and scan again.", "Bluetooth ist aus. Schalte es ein und suche erneut.")
+        return tr(de, "Bluetooth is off. Turn it on and search again.", "Bluetooth ist aus. Schalte es ein und suche erneut.")
     case .noPermission:
         return tr(de, "Permission missing. Allow Bluetooth and location in Settings.", "Berechtigung fehlt. Erlaube Bluetooth und Standort in den Einstellungen.")
     case .connectFailed:
@@ -73,8 +77,7 @@ func noticeText(_ n: Notice, _ code: Int, _ de: Bool) -> String {
     case .linkLost:
         return tr(de, "Connection lost (code \(code)).", "Verbindung abgebrochen (Code \(code)).")
     case .noCharacteristic:
-        return tr(de, "Connected, but no writable characteristic found. Commands cannot be sent.",
-                  "Verbunden, aber keine beschreibbare Characteristic gefunden. Befehle können nicht gesendet werden.")
+        return tr(de, "Connected, but no writable characteristic found.", "Verbunden, aber keine beschreibbare Characteristic gefunden.")
     }
 }
 
@@ -85,315 +88,744 @@ func openSettings() {
 
 private let slide = AnyTransition.opacity.combined(with: .move(edge: .top))
 
-struct ConnectionCard: View {
+// MARK: Grundgerüst mit Menü
+
+struct ContentView: View {
     @ObservedObject var ctrl: ScooterController
+    @EnvironmentObject var th: ThemeStore
+    @State private var page: Page = .home
+    @State private var menuOpen = false
+
+    private func go(_ p: Page) {
+        Haptics.tap()
+        withAnimation(pageSpring) {
+            page = p
+            menuOpen = false
+        }
+    }
+
+    private func toggleMenu() {
+        Haptics.tap()
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.84)) { menuOpen.toggle() }
+    }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            th.bg.ignoresSafeArea()
+            VStack(spacing: 0) {
+                TopBar(ctrl: ctrl, title: page.title(ctrl.de), menuOpen: menuOpen, onMenu: toggleMenu)
+                ZStack {
+                    ScrollView {
+                        PageView(ctrl: ctrl, page: page, go: go)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 6)
+                            .padding(.bottom, 40)
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .id(page)
+                    .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
+                                            removal: .move(edge: .leading).combined(with: .opacity)))
+                }
+                .frame(maxHeight: .infinity)
+            }
+            .scaleEffect(menuOpen ? 0.94 : 1, anchor: .trailing)
+            if menuOpen {
+                Color.black.opacity(th.dark ? 0.55 : 0.25)
+                    .ignoresSafeArea()
+                    .onTapGesture { toggleMenu() }
+                    .transition(.opacity)
+                    .zIndex(1)
+                SideMenu(ctrl: ctrl, current: page, go: go, close: toggleMenu)
+                    .transition(.move(edge: .leading))
+                    .zIndex(2)
+            }
+        }
+        .preferredColorScheme(th.dark ? .dark : .light)
+    }
+}
+
+struct TopBar: View {
+    @ObservedObject var ctrl: ScooterController
+    @EnvironmentObject var th: ThemeStore
+    let title: String
+    let menuOpen: Bool
+    let onMenu: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: onMenu) {
+                MenuIcon(open: menuOpen, color: th.text)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(th.card))
+            }
+            .buttonStyle(PressStyle())
+            ZStack(alignment: .leading) {
+                Text(title)
+                    .font(sf(24, .bold))
+                    .foregroundColor(th.text)
+                    .id(title)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+            Spacer()
+            StatusDot(color: ctrl.link == .connected ? th.a : (ctrl.link == .offline ? th.sub : th.warn),
+                      pulsing: ctrl.link == .scanning || ctrl.link == .connecting)
+            Button {
+                Haptics.tap()
+                withAnimation(.easeInOut(duration: 0.4)) { th.dark.toggle() }
+            } label: {
+                Image(systemName: th.dark ? "moon.fill" : "sun.max.fill")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(th.text)
+                    .rotationEffect(.degrees(th.dark ? 0 : 180))
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(th.card))
+            }
+            .buttonStyle(PressStyle())
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+}
+
+struct SideMenu: View {
+    @ObservedObject var ctrl: ScooterController
+    @EnvironmentObject var th: ThemeStore
+    let current: Page
+    let go: (Page) -> Void
+    let close: () -> Void
+
+    var body: some View {
+        let de = ctrl.de
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: "scooter")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 48, height: 48)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(th.a))
+                VStack(alignment: .leading, spacing: 2) {
+                    TText("Scooter Control", size: 18, weight: .bold)
+                    TText(linkText(ctrl.link, de), size: 13, color: th.sub)
+                }
+            }
+            .padding(.bottom, 20)
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 2) {
+                    ForEach(Array(Page.allCases.enumerated()), id: \.element) { i, p in
+                        MenuRow(page: p, de: de, selected: p == current, index: i,
+                                dot: (p == .cop && ctrl.rideActive) || (p == .connection && ctrl.ready)) { go(p) }
+                    }
+                }
+            }
+            HStack {
+                TText("made by tec-Ali", size: 13, weight: .medium, color: th.sub)
+                Spacer()
+                Btn(text: de ? "EN" : "DE", fill: false) { withAnimation(pageSpring) { ctrl.toggleLang() } }
+            }
+            .padding(.top, 12)
+        }
+        .padding(20)
+        .frame(width: 300)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(th.card.ignoresSafeArea())
+        .gesture(DragGesture().onEnded { g in if g.translation.width < -60 { close() } })
+    }
+}
+
+struct MenuRow: View {
+    @EnvironmentObject var th: ThemeStore
+    let page: Page
+    let de: Bool
+    let selected: Bool
+    let index: Int
+    let dot: Bool
+    let action: () -> Void
+    @State private var shown = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: page.icon)
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(width: 24)
+                Text(page.title(de)).font(sf(16, selected ? .semibold : .regular))
+                Spacer()
+                if dot { Circle().fill(th.a).frame(width: 8, height: 8) }
+            }
+            .foregroundColor(selected ? th.a : th.text)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(selected ? th.a.opacity(0.12) : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .opacity(shown ? 1 : 0)
+        .offset(x: shown ? 0 : -24)
+        .onAppear {
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.8).delay(0.05 + 0.03 * Double(index))) { shown = true }
+        }
+    }
+}
+
+struct PageView: View {
+    @ObservedObject var ctrl: ScooterController
+    let page: Page
+    let go: (Page) -> Void
+
+    var body: some View {
+        let de = ctrl.de
+        switch page {
+        case .home: HomePage(ctrl: ctrl, de: de, go: go)
+        case .connection: ConnectionPage(ctrl: ctrl, de: de)
+        case .cop: CopPage(ctrl: ctrl, de: de)
+        case .modes: ModesPage(ctrl: ctrl, de: de)
+        case .scooter: ScooterPage(ctrl: ctrl, de: de)
+        case .source: SourcePage(ctrl: ctrl, de: de)
+        case .frames: FramesPage(ctrl: ctrl, de: de)
+        case .hex: HexPage(ctrl: ctrl, de: de)
+        case .log: LogPage(ctrl: ctrl, de: de)
+        case .design: DesignPage(ctrl: ctrl, de: de)
+        case .credits: CreditsPage(de: de)
+        }
+    }
+}
+
+// MARK: Seiten
+
+struct HomePage: View {
+    @ObservedObject var ctrl: ScooterController
+    @EnvironmentObject var th: ThemeStore
+    let de: Bool
+    let go: (Page) -> Void
+
+    private var sentText: String {
+        if let v = ctrl.lastSentLimit { return tr(de, "Sent: ", "Gesendet: ") + "\(v) km/h" }
+        return tr(de, "No limit sent yet", "Noch kein Limit gesendet")
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Reveal(index: 0) {
+                Button {
+                    Haptics.tap()
+                    go(.connection)
+                } label: {
+                    HStack(spacing: 12) {
+                        StatusDot(color: ctrl.ready ? th.a : th.sub, pulsing: ctrl.link == .scanning || ctrl.link == .connecting)
+                        VStack(alignment: .leading, spacing: 2) {
+                            TText(linkText(ctrl.link, de), size: 16, weight: .semibold)
+                            TText(ctrl.link == .offline ? tr(de, "Tap to connect", "Tippen zum Verbinden") : (ctrl.deviceName ?? ""), size: 13, color: th.sub)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundColor(th.sub)
+                    }
+                    .padding(16)
+                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(th.card))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(th.line, lineWidth: 1))
+                }
+                .buttonStyle(PressStyle())
+            }
+            Reveal(index: 1) {
+                Card {
+                    SpeedGauge(speed: ctrl.speedKmh, limit: ctrl.limitValue, live: ctrl.ready)
+                        .frame(maxWidth: .infinity)
+                    if ctrl.rideActive {
+                        TText("GPS " + (ctrl.gpsKmh.map(fmt1) ?? "--") + " km/h", size: 13, color: th.sub)
+                            .frame(maxWidth: .infinity)
+                            .transition(slide)
+                    }
+                }
+                .animation(pageSpring, value: ctrl.rideActive)
+            }
+            Reveal(index: 2) {
+                Card(title: tr(de, "Speed limit", "Tempolimit")) {
+                    ValueSlider(value: ctrl.limitValue, minV: SPEED_MIN, maxV: SPEED_MAX, enabled: ctrl.ready, showBolt: true,
+                                format: { "\($0) km/h" }, onCommit: { ctrl.setSpeedLimit($0) })
+                    TText(sentText, size: 13, color: ctrl.lastSentLimit == nil ? th.sub : th.a)
+                        .id(ctrl.sentTick)
+                        .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
+                }
+                .animation(.easeOut(duration: 0.26), value: ctrl.sentTick)
+            }
+            Reveal(index: 3) {
+                HStack(spacing: 12) {
+                    QuickTile(icon: "shield.fill", title: "Cop Mode", value: ctrl.rideActive ? tr(de, "On", "An") : tr(de, "Off", "Aus"), on: ctrl.rideActive) { go(.cop) }
+                    QuickTile(icon: "slider.horizontal.3", title: tr(de, "Ride mode", "Fahrmodus"), value: ctrl.lastMode ?? "–", on: ctrl.lastMode != nil) { go(.modes) }
+                }
+            }
+        }
+    }
+}
+
+struct QuickTile: View {
+    @EnvironmentObject var th: ThemeStore
+    let icon: String
+    let title: String
+    let value: String
+    let on: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(on ? .white : th.a)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(on ? th.a : th.a.opacity(0.12)))
+                TText(title, size: 13, color: th.sub)
+                TText(value, size: 18, weight: .semibold)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(th.card))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(th.line, lineWidth: 1))
+        }
+        .buttonStyle(PressStyle())
+        .animation(pageSpring, value: on)
+    }
+}
+
+struct ConnectionPage: View {
+    @ObservedObject var ctrl: ScooterController
+    @EnvironmentObject var th: ThemeStore
     let de: Bool
 
     var body: some View {
         let link = ctrl.link
-        let busy = link == .scanning || link == .connecting
-        NeonCard {
-            SectionHeader(tr(de, "LINK", "VERBINDUNG"))
-            HStack(spacing: 10) {
-                StatusDot(color: link == .connected ? Neon.bright : (link == .offline ? Neon.dim : Neon.primary), pulsing: busy)
-                VStack(alignment: .leading, spacing: 2) {
-                    TText(linkText(link, de), size: 15, bold: true, color: link == .connected ? Neon.bright : Neon.text)
-                    if let n = ctrl.deviceName, link != .offline {
-                        TText(n, size: 11, color: Neon.dim).lineLimit(1)
+        VStack(spacing: 14) {
+            Reveal(index: 0) {
+                Card {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            TText(linkText(link, de), size: 20, weight: .bold)
+                            if let n = ctrl.deviceName, link != .offline {
+                                TText(n, size: 14, color: th.sub).lineLimit(1)
+                            }
+                            if link == .connecting && ctrl.reconnectAttempt > 0 {
+                                TText(tr(de, "Retry ", "Versuch ") + "\(ctrl.reconnectAttempt)/\(MAX_RECONNECT)", size: 13, color: th.warn)
+                            }
+                        }
+                        Spacer()
+                        if link == .scanning { RadarPulse(color: th.a).transition(.scale.combined(with: .opacity)) }
                     }
-                    if link == .connecting && ctrl.reconnectAttempt > 0 {
-                        TText(tr(de, "retry ", "Versuch ") + "\(ctrl.reconnectAttempt)/\(MAX_RECONNECT)", size: 11, color: Neon.warn)
+                    switch link {
+                    case .offline:
+                        Btn(text: tr(de, "Search for scooter", "Scooter suchen"), icon: "magnifyingglass", kind: .primary) { ctrl.startScan() }
+                    case .scanning:
+                        Btn(text: tr(de, "Stop search", "Suche stoppen"), icon: "stop.fill") { ctrl.stopScan() }
+                    default:
+                        Btn(text: tr(de, "Disconnect", "Trennen"), icon: "xmark") { ctrl.disconnect() }
+                    }
+                    if let n = ctrl.notice {
+                        NoticeBanner(ctrl: ctrl, de: de, notice: n).transition(slide)
                     }
                 }
-                Spacer()
-                if link == .scanning { RadarPulse().transition(.opacity) }
+                .animation(pageSpring, value: link)
+                .animation(pageSpring, value: ctrl.notice)
             }
-            switch link {
-            case .offline:
-                NeonButton(text: tr(de, "SCAN", "SUCHEN")) { ctrl.startScan() }
-            case .scanning:
-                NeonButton(text: "STOP") { ctrl.stopScan() }
-            default:
-                NeonButton(text: tr(de, "DISCONNECT", "TRENNEN")) { ctrl.disconnect() }
-            }
-            if let n = ctrl.notice {
-                NoticeBanner(ctrl: ctrl, de: de, notice: n).transition(slide)
-            }
-            if link == .scanning && ctrl.devices.isEmpty {
-                TText(tr(de, "Looking for devices... the scooter must be switched on.", "Suche Geräte... der Scooter muss eingeschaltet sein."), size: 12, color: Neon.dim)
-                    .transition(.opacity)
-            }
-            if (link == .scanning || link == .offline) && !ctrl.devices.isEmpty {
-                SubLabel(tr(de, "DEVICES - tap to connect", "GERÄTE - antippen zum Verbinden"))
-                ForEach(ctrl.devices) { d in
-                    Button {
-                        Haptics.tap()
-                        ctrl.connect(d)
-                    } label: {
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                TText(d.name ?? tr(de, "(no name)", "(ohne Name)"), size: 14, bold: true).lineLimit(1)
-                                TText(String(d.id.uuidString.prefix(13)), size: 11, color: Neon.dim)
+            if link == .scanning || link == .offline {
+                Reveal(index: 1) {
+                    Card(title: tr(de, "Devices", "Geräte")) {
+                        if ctrl.devices.isEmpty {
+                            TText(link == .scanning ? tr(de, "Looking for devices… the scooter must be on.", "Suche Geräte… der Scooter muss an sein.")
+                                                    : tr(de, "No devices yet. Start a search.", "Noch keine Geräte. Starte eine Suche."),
+                                  size: 14, color: th.sub)
+                        }
+                        ForEach(ctrl.devices) { d in
+                            Button {
+                                Haptics.tap()
+                                ctrl.connect(d)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        TText(d.name ?? tr(de, "Unnamed", "Ohne Name"), size: 16, weight: .semibold).lineLimit(1)
+                                        TText(String(d.id.uuidString.prefix(13)), size: 12, color: th.sub)
+                                    }
+                                    Spacer()
+                                    TText("\(d.rssi) dBm", size: 12, color: th.sub)
+                                    SignalBars(rssi: d.rssi)
+                                }
+                                .padding(12)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(th.raised))
                             }
-                            Spacer()
-                            TText("\(d.rssi) dBm", size: 11, color: Neon.dim)
-                            SignalBars(rssi: d.rssi)
+                            .buttonStyle(PressStyle())
+                            .transition(slide)
                         }
                     }
-                    .buttonStyle(RowStyle())
-                    .transition(slide)
+                    .animation(pageSpring, value: ctrl.devices)
                 }
             }
             if link == .connected && ctrl.charChoices.count > 1 {
-                SubLabel(tr(de, "WRITE CHARACTERISTIC", "SCHREIB-CHARACTERISTIC"))
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                    ForEach(ctrl.charChoices) { c in
-                        NeonButton(text: c.label, selected: c.key == ctrl.selectedCharKey) { ctrl.chooseChar(c.key) }
+                Reveal(index: 2) {
+                    Card(title: tr(de, "Write characteristic", "Schreib-Characteristic")) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                            ForEach(ctrl.charChoices) { c in
+                                Btn(text: c.label, selected: c.key == ctrl.selectedCharKey) { ctrl.chooseChar(c.key) }
+                            }
+                        }
                     }
                 }
             }
         }
-        .animation(.easeInOut(duration: 0.25), value: link)
-        .animation(.easeInOut(duration: 0.25), value: ctrl.devices)
-        .animation(.easeInOut(duration: 0.25), value: ctrl.notice)
     }
 }
 
 struct NoticeBanner: View {
     @ObservedObject var ctrl: ScooterController
+    @EnvironmentObject var th: ThemeStore
     let de: Bool
     let notice: Notice
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            TText(noticeText(notice, ctrl.noticeCode, de), size: 12, color: Neon.warn)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundColor(th.warn)
+                TText(noticeText(notice, ctrl.noticeCode, de), size: 14)
+            }
             HStack(spacing: 8) {
                 if notice == .btOff || notice == .noPermission {
-                    NeonButton(text: tr(de, "SETTINGS", "EINSTELLUNGEN"), fill: false) { openSettings() }
+                    Btn(text: tr(de, "Settings", "Einstellungen"), fill: false) { openSettings() }
                 }
-                NeonButton(text: "OK", fill: false) { ctrl.notice = nil }
+                Btn(text: "OK", fill: false) { withAnimation(pageSpring) { ctrl.notice = nil } }
             }
         }
-        .padding(12)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Neon.warn.opacity(0.10)))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Neon.warn.opacity(0.6), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(th.warn.opacity(0.12)))
     }
 }
 
-struct SpeedCard: View {
+struct CopPage: View {
     @ObservedObject var ctrl: ScooterController
-    let de: Bool
-
-    private var sentText: String {
-        if let v = ctrl.lastSentLimit { return tr(de, "sent: ", "gesendet: ") + "\(v) km/h" }
-        return tr(de, "no limit sent yet", "noch kein Limit gesendet")
-    }
-
-    var body: some View {
-        NeonCard {
-            SectionHeader(title: tr(de, "SPEED", "TEMPO")) {
-                TText(ctrl.ready ? "LIVE" : tr(de, "NO DATA", "KEINE DATEN"), size: 11, color: ctrl.ready ? Neon.bright : Neon.dim)
-            }
-            SpeedGauge(speed: ctrl.speedKmh, limit: ctrl.limitValue, live: ctrl.ready)
-                .frame(maxWidth: .infinity)
-            if ctrl.rideActive {
-                TText("GPS " + (ctrl.gpsKmh.map(fmt1) ?? "--") + " km/h", size: 12, color: Neon.dim)
-                    .frame(maxWidth: .infinity)
-                    .transition(slide)
-            }
-            SubLabel(tr(de, "SPEED LIMIT - swipe or tap", "TEMPOLIMIT - wischen oder tippen"))
-            ValueSlider(value: ctrl.limitValue, minV: SPEED_MIN, maxV: SPEED_MAX, enabled: ctrl.ready, showBolt: true,
-                        format: { "\($0) km/h" }, onCommit: { ctrl.setSpeedLimit($0) })
-            TText(sentText, size: 12, color: ctrl.lastSentLimit == nil ? Neon.dim : Neon.bright)
-                .id(ctrl.sentTick)
-                .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
-        }
-        .animation(.easeOut(duration: 0.26), value: ctrl.sentTick)
-        .animation(.easeInOut(duration: 0.25), value: ctrl.rideActive)
-    }
-}
-
-struct ModesCard: View {
-    @ObservedObject var ctrl: ScooterController
-    let de: Bool
-
-    var body: some View {
-        NeonCard {
-            SectionHeader(tr(de, "RIDE MODE", "FAHRMODUS"))
-            CommandGrid(items: Commands.modes, enabled: ctrl.ready, selected: ctrl.lastMode) { ctrl.sendCmd($0) }
-            if !ctrl.ready {
-                TText(tr(de, "Connect to the scooter to send commands.", "Mit dem Scooter verbinden, um Befehle zu senden."), size: 11, color: Neon.dim)
-                    .transition(.opacity)
-            }
-        }
-        .animation(.easeInOut(duration: 0.25), value: ctrl.ready)
-    }
-}
-
-struct ExtrasCard: View {
-    @ObservedObject var ctrl: ScooterController
-    let de: Bool
-
-    var body: some View {
-        NeonCard {
-            SectionHeader("SCOOTER")
-            SubLabel("BLUETOOTH")
-            CommandGrid(items: Commands.bluetooth, enabled: ctrl.ready, selected: nil) { ctrl.sendCmd($0) }
-            SubLabel(tr(de, "LOCK", "SCHLOSS"))
-            CommandGrid(items: Commands.lock, enabled: ctrl.ready, selected: nil) { ctrl.sendCmd($0) }
-        }
-    }
-}
-
-struct RideCard: View {
-    @ObservedObject var ctrl: ScooterController
+    @EnvironmentObject var th: ThemeStore
     let de: Bool
 
     var body: some View {
         let active = ctrl.rideActive
-        NeonCard {
-            SectionHeader(title: tr(de, "COP DETECTION RIDE", "COP-DETECTION-FAHRT")) {
-                StatusDot(color: active ? Neon.bright : Neon.dim, pulsing: active)
+        let moving = ctrl.isMoving
+        let status: String = moving
+            ? tr(de, "Moving", "In Bewegung")
+            : tr(de, "Standing ", "Stillstand ") + "\(ctrl.idleSeconds) / \(ctrl.idleTimeoutSec) s"
+        VStack(spacing: 14) {
+            Reveal(index: 0) {
+                Card {
+                    HStack(spacing: 14) {
+                        Image(systemName: "shield.fill")
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundColor(active ? .white : th.a)
+                            .frame(width: 52, height: 52)
+                            .background(Circle().fill(active ? th.a : th.a.opacity(0.12)))
+                            .scaleEffect(active ? 1.06 : 1)
+                        VStack(alignment: .leading, spacing: 3) {
+                            TText(active ? tr(de, "Active", "Aktiv") : tr(de, "Off", "Aus"), size: 22, weight: .bold)
+                            TText(tr(de, "Resets the limit when you stand still", "Setzt das Limit beim Stehenbleiben zurück"), size: 13, color: th.sub)
+                        }
+                    }
+                    if active {
+                        VStack(alignment: .leading, spacing: 10) {
+                            TText(locText(ctrl.locState, de), size: 13, color: ctrl.locState == .active ? th.a : th.warn)
+                            TText(status, size: 16, weight: .semibold)
+                            IdleBar(progress: Double(ctrl.idleSeconds) / Double(max(ctrl.idleTimeoutSec, 1)), active: !moving)
+                            TText("Position: " + ctrl.lastLocation, size: 12, color: th.sub)
+                            if !ctrl.ready {
+                                TText(tr(de, "Scooter not connected, the limit cannot be reset.", "Scooter nicht verbunden, das Limit kann nicht zurückgesetzt werden."),
+                                      size: 13, color: th.warn)
+                            }
+                        }
+                        .transition(slide)
+                    }
+                    Btn(text: active ? tr(de, "Stop Cop Mode", "Cop Mode beenden") : tr(de, "Start Cop Mode", "Cop Mode starten"),
+                        icon: active ? "stop.fill" : "play.fill", kind: .primary) {
+                        if active { ctrl.stopRide() } else { ctrl.startRide() }
+                    }
+                }
+                .animation(pageSpring, value: active)
             }
-            TText(tr(de, "Resets the speed limit automatically when you stand still for the idle time. GPS and Bluetooth speed detect movement. Keeps running in the background (blue location indicator).",
-                     "Setzt das Tempolimit automatisch zurück, wenn du die eingestellte Zeit stehst. GPS und Bluetooth-Tempo erkennen Bewegung. Läuft auch im Hintergrund weiter (blaues Standort-Symbol)."),
-                  size: 11, color: Neon.dim)
-            if active {
-                RideStatus(ctrl: ctrl, de: de).transition(slide)
+            Reveal(index: 1) {
+                Card(title: tr(de, "Idle time before reset", "Stillstand bis zum Reset")) {
+                    ValueSlider(value: ctrl.idleTimeoutSec, minV: 1, maxV: 120, height: 50, tickStep: 0,
+                                format: { "\($0) s" }, onCommit: { ctrl.setIdleTimeout($0) })
+                }
             }
-            SubLabel(tr(de, "IDLE TIME BEFORE RESET", "STILLSTAND BIS ZUM RESET"))
-            ValueSlider(value: ctrl.idleTimeoutSec, minV: 1, maxV: 120, height: 48, tickStep: 0,
-                        format: { "\($0) s" }, onCommit: { ctrl.setIdleTimeout($0) })
-            SubLabel(tr(de, "LIMIT AFTER RESET", "LIMIT NACH DEM RESET"))
-            ValueSlider(value: ctrl.autoResetKmh, minV: SPEED_MIN, maxV: SPEED_MAX, height: 48, showBolt: true,
-                        format: { "\($0) km/h" }, onCommit: { ctrl.setAutoReset($0) })
-            NeonButton(text: active ? tr(de, "STOP RIDE", "FAHRT BEENDEN") : tr(de, "START RIDE", "FAHRT STARTEN"), selected: active) {
-                if active { ctrl.stopRide() } else { ctrl.startRide() }
+            Reveal(index: 2) {
+                Card(title: tr(de, "Limit after reset", "Limit nach dem Reset")) {
+                    ValueSlider(value: ctrl.autoResetKmh, minV: SPEED_MIN, maxV: SPEED_MAX, height: 50, showBolt: true,
+                                format: { "\($0) km/h" }, onCommit: { ctrl.setAutoReset($0) })
+                }
+            }
+            Reveal(index: 3) {
+                TText(tr(de, "GPS and Bluetooth speed detect movement. Cop Mode keeps running in the background (blue location indicator).",
+                         "GPS und Bluetooth-Tempo erkennen Bewegung. Cop Mode läuft im Hintergrund weiter (blaues Standort-Symbol)."),
+                      size: 13, color: th.sub)
+                    .padding(.horizontal, 4)
             }
         }
-        .animation(.easeInOut(duration: 0.25), value: active)
     }
 }
 
-struct RideStatus: View {
+struct ModesPage: View {
+    @ObservedObject var ctrl: ScooterController
+    @EnvironmentObject var th: ThemeStore
+    let de: Bool
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Reveal(index: 0) {
+                Card(title: tr(de, "Ride mode", "Fahrmodus")) {
+                    CommandGrid(items: Commands.modes, enabled: ctrl.ready, selected: ctrl.lastMode) { ctrl.sendCmd($0) }
+                }
+            }
+            if !ctrl.ready {
+                Reveal(index: 1) {
+                    TText(tr(de, "Connect to the scooter to send commands.", "Mit dem Scooter verbinden, um Befehle zu senden."), size: 13, color: th.sub)
+                }
+            }
+        }
+    }
+}
+
+struct ScooterPage: View {
     @ObservedObject var ctrl: ScooterController
     let de: Bool
 
     var body: some View {
-        let moving = ctrl.isMoving
-        let status: String = moving
-            ? tr(de, "MOVING", "IN BEWEGUNG")
-            : tr(de, "STANDING ", "STILLSTAND ") + "\(ctrl.idleSeconds) s / \(ctrl.idleTimeoutSec) s"
-        VStack(alignment: .leading, spacing: 8) {
-            TText(locText(ctrl.locState, de), size: 12, color: ctrl.locState == .active ? Neon.bright : Neon.warn)
-            TText(status, size: 13, bold: true, color: moving ? Neon.bright : Neon.text)
-            IdleBar(progress: Double(ctrl.idleSeconds) / Double(max(ctrl.idleTimeoutSec, 1)), active: !moving)
-            TText("Position: " + ctrl.lastLocation, size: 11, color: Neon.dim)
-            if !ctrl.ready {
-                TText(tr(de, "Scooter not connected - the limit cannot be reset.", "Scooter nicht verbunden - das Limit kann nicht zurückgesetzt werden."),
-                      size: 11, color: Neon.warn)
+        VStack(spacing: 14) {
+            Reveal(index: 0) {
+                Card(title: "Bluetooth") {
+                    CommandGrid(items: Commands.bluetooth, enabled: ctrl.ready, selected: nil) { ctrl.sendCmd($0) }
+                }
+            }
+            Reveal(index: 1) {
+                Card(title: tr(de, "Lock", "Schloss")) {
+                    CommandGrid(items: Commands.lock, enabled: ctrl.ready, selected: nil) { ctrl.sendCmd($0) }
+                }
             }
         }
     }
 }
 
-struct SpeedSourceCard: View {
+struct SourcePage: View {
     @ObservedObject var ctrl: ScooterController
+    @EnvironmentObject var th: ThemeStore
     let de: Bool
     @State private var saved = false
 
     var body: some View {
-        CollapsibleCard(title: tr(de, "SPEED SOURCE", "TEMPOQUELLE")) {
-            TText(tr(de, "Where the speed sits in the scooter's data frames. Command byte in hex, byte position in the frame, 1 or 2 bytes, divisor to get km/h.",
-                     "Wo das Tempo in den Datenframes des Scooters steckt. Befehlsbyte in Hex, Position im Frame, 1 oder 2 Bytes, Teiler für km/h."),
-                  size: 11, color: Neon.dim)
-            HStack(spacing: 10) {
-                NeonField(label: "CMD (hex)", text: $ctrl.speedCmd)
-                NeonField(label: "OFFSET", text: $ctrl.speedOffset, keyboard: .numberPad)
-            }
-            HStack(spacing: 10) {
-                NeonField(label: "BYTES (1/2)", text: $ctrl.speedBytes, keyboard: .numberPad)
-                NeonField(label: tr(de, "DIVISOR", "TEILER"), text: $ctrl.speedDiv, keyboard: .decimalPad)
-            }
-            TText(tr(de, "decoded now: ", "aktuell gelesen: ") + (ctrl.speedKmh.map(fmt1) ?? "--") + " km/h", size: 12, color: Neon.bright)
-            NeonButton(text: saved ? tr(de, "SAVED", "GESPEICHERT") : tr(de, "SAVE", "SPEICHERN"), selected: saved) {
-                ctrl.saveSpeedSource()
-                saved = true
+        VStack(spacing: 14) {
+            Reveal(index: 0) {
+                Card {
+                    TText(tr(de, "Where the speed sits in the scooter's data frames: command byte (hex), position in the frame, 1 or 2 bytes, divisor for km/h.",
+                             "Wo das Tempo in den Datenframes des Scooters steckt: Befehlsbyte (Hex), Position im Frame, 1 oder 2 Bytes, Teiler für km/h."),
+                          size: 13, color: th.sub)
+                    HStack(spacing: 10) {
+                        Field(label: "CMD (hex)", text: $ctrl.speedCmd)
+                        Field(label: "Offset", text: $ctrl.speedOffset, keyboard: .numberPad)
+                    }
+                    HStack(spacing: 10) {
+                        Field(label: "Bytes (1/2)", text: $ctrl.speedBytes, keyboard: .numberPad)
+                        Field(label: tr(de, "Divisor", "Teiler"), text: $ctrl.speedDiv, keyboard: .decimalPad)
+                    }
+                    InfoRow(label: tr(de, "Decoded now", "Aktuell gelesen"), value: (ctrl.speedKmh.map(fmt1) ?? "--") + " km/h")
+                    Btn(text: saved ? tr(de, "Saved", "Gespeichert") : tr(de, "Save", "Speichern"), icon: saved ? "checkmark" : nil, kind: .primary) {
+                        ctrl.saveSpeedSource()
+                        withAnimation(pageSpring) { saved = true }
+                    }
+                }
             }
         }
         .onChange(of: ctrl.speedCmd + "|" + ctrl.speedOffset + "|" + ctrl.speedBytes + "|" + ctrl.speedDiv) { _ in saved = false }
     }
 }
 
-struct FramesCard: View {
+struct FramesPage: View {
     @ObservedObject var ctrl: ScooterController
+    @EnvironmentObject var th: ThemeStore
     let de: Bool
 
     var body: some View {
-        CollapsibleCard(title: tr(de, "LIVE FRAMES", "LIVE-FRAMES"), badge: "\(ctrl.frames.count)") {
-            if ctrl.frames.isEmpty {
-                TText(tr(de, "No frames received yet.", "Noch keine Frames empfangen."), size: 12, color: Neon.dim)
-            } else {
+        Reveal(index: 0) {
+            Card(title: tr(de, "Received frames", "Empfangene Frames") + " (\(ctrl.frames.count))") {
+                if ctrl.frames.isEmpty {
+                    TText(tr(de, "No frames received yet.", "Noch keine Frames empfangen."), size: 14, color: th.sub)
+                }
                 ForEach(ctrl.frames.keys.sorted(), id: \.self) { k in
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            TText("CMD " + String(format: "%02X", k), size: 12, bold: true, color: Neon.bright)
+                            TText("CMD " + String(format: "%02X", k), size: 14, weight: .semibold, color: th.a)
                             Spacer()
-                            TText("x\(ctrl.frames[k]?.count ?? 0)", size: 11, color: Neon.dim)
+                            TText("×\(ctrl.frames[k]?.count ?? 0)", size: 12, color: th.sub)
                         }
-                        TText(spacedHex(ctrl.frames[k]?.hex ?? ""), size: 11)
+                        Text(spacedHex(ctrl.frames[k]?.hex ?? "")).font(mono(12)).foregroundColor(th.text)
                     }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(th.raised))
                 }
             }
         }
     }
 }
 
-struct HexSendCard: View {
+struct HexPage: View {
     @ObservedObject var ctrl: ScooterController
+    @EnvironmentObject var th: ThemeStore
     let de: Bool
     @State private var text = ""
     @State private var result: Bool? = nil
 
     var body: some View {
-        CollapsibleCard(title: tr(de, "CUSTOM HEX", "EIGENER HEX-BEFEHL")) {
-            TText(tr(de, "Complete frame including checksum, for example D706A30001AA. Spaces are fine.",
-                     "Kompletter Frame mit Prüfsumme, zum Beispiel D706A30001AA. Leerzeichen sind erlaubt."),
-                  size: 11, color: Neon.dim)
-            NeonField(label: "HEX", text: $text)
-            NeonButton(text: tr(de, "SEND", "SENDEN"), enabled: ctrl.ready && !text.trimmingCharacters(in: .whitespaces).isEmpty) {
-                result = ctrl.sendHex(text)
-            }
-            if let ok = result {
-                TText(ok ? "OK" : tr(de, "INVALID HEX", "UNGÜLTIGER HEX"), size: 12, color: ok ? Neon.bright : Neon.warn)
-                    .transition(.opacity)
+        Reveal(index: 0) {
+            Card {
+                TText(tr(de, "Complete frame including checksum, e.g. D706A30001AA. Spaces are fine.",
+                         "Kompletter Frame mit Prüfsumme, z. B. D706A30001AA. Leerzeichen sind erlaubt."),
+                      size: 13, color: th.sub)
+                Field(label: "Hex", text: $text)
+                Btn(text: tr(de, "Send", "Senden"), icon: "paperplane.fill", kind: .primary,
+                    enabled: ctrl.ready && !text.trimmingCharacters(in: .whitespaces).isEmpty) {
+                    withAnimation(pageSpring) { result = ctrl.sendHex(text) }
+                }
+                if let ok = result {
+                    TText(ok ? tr(de, "Sent", "Gesendet") : tr(de, "Invalid hex", "Ungültiger Hex"), size: 14, weight: .medium, color: ok ? th.a : th.warn)
+                        .transition(slide)
+                }
             }
         }
         .onChange(of: text) { _ in result = nil }
-        .animation(.easeInOut(duration: 0.2), value: result)
     }
 }
 
-struct LogCard: View {
+struct LogPage: View {
     @ObservedObject var ctrl: ScooterController
+    @EnvironmentObject var th: ThemeStore
     let de: Bool
 
     var body: some View {
-        CollapsibleCard(title: "LOG", badge: "\(ctrl.logLines.count)") {
-            HStack {
-                Spacer()
-                NeonButton(text: tr(de, "CLEAR", "LEEREN"), enabled: !ctrl.logLines.isEmpty, fill: false) { ctrl.clearLog() }
-            }
-            if ctrl.logLines.isEmpty {
-                TText(tr(de, "Log is empty.", "Log ist leer."), size: 12, color: Neon.dim)
-            } else {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(ctrl.logLines.prefix(60).enumerated()), id: \.offset) { _, line in
-                        TText(line, size: 10, color: line.contains("ERR") ? Neon.warn : (line.contains("TX") ? Neon.bright : Neon.dim))
+        Reveal(index: 0) {
+            Card {
+                HStack {
+                    Caption("\(ctrl.logLines.count) " + tr(de, "entries", "Einträge"))
+                    Spacer()
+                    Btn(text: tr(de, "Clear", "Leeren"), enabled: !ctrl.logLines.isEmpty, fill: false) { ctrl.clearLog() }
+                }
+                if ctrl.logLines.isEmpty {
+                    TText(tr(de, "Log is empty.", "Log ist leer."), size: 14, color: th.sub)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(ctrl.logLines.prefix(80).enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(mono(11))
+                            .foregroundColor(line.contains("ERR") ? th.warn : (line.contains("TX") ? th.a : th.sub))
                     }
                 }
             }
         }
+    }
+}
+
+struct DesignPage: View {
+    @ObservedObject var ctrl: ScooterController
+    @EnvironmentObject var th: ThemeStore
+    let de: Bool
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Reveal(index: 0) {
+                Card(title: tr(de, "Color", "Farbe")) {
+                    HStack(spacing: 10) {
+                        ForEach(Accent.allCases) { ac in
+                            Button {
+                                Haptics.tick()
+                                withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { th.accent = ac }
+                            } label: {
+                                VStack(spacing: 8) {
+                                    ZStack {
+                                        Circle().fill(ac.color).frame(width: 44, height: 44)
+                                        if th.accent == ac {
+                                            Circle().stroke(ac.color, lineWidth: 2.5).frame(width: 56, height: 56)
+                                                .transition(.scale.combined(with: .opacity))
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 16, weight: .bold))
+                                                .foregroundColor(.white)
+                                                .transition(.scale)
+                                        }
+                                    }
+                                    .frame(width: 60, height: 60)
+                                    TText(ac.name(de), size: 13, weight: th.accent == ac ? .semibold : .regular, color: th.accent == ac ? th.text : th.sub)
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(PressStyle())
+                        }
+                    }
+                }
+            }
+            Reveal(index: 1) {
+                Card(title: tr(de, "Appearance", "Darstellung")) {
+                    Segmented(items: [SegItem(value: false, icon: "sun.max.fill", label: tr(de, "Light", "Hell")),
+                                      SegItem(value: true, icon: "moon.fill", label: tr(de, "Dark", "Dunkel"))],
+                              selected: th.dark) { v in
+                        withAnimation(.easeInOut(duration: 0.4)) { th.dark = v }
+                    }
+                }
+            }
+            Reveal(index: 2) {
+                Card(title: tr(de, "Language", "Sprache")) {
+                    Segmented(items: [SegItem(value: true, icon: "character.bubble", label: "Deutsch"),
+                                      SegItem(value: false, icon: "globe", label: "English")],
+                              selected: de) { v in
+                        if v != ctrl.de { ctrl.toggleLang() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct CreditsPage: View {
+    @EnvironmentObject var th: ThemeStore
+    let de: Bool
+    @State private var shown = false
+
+    private var version: String {
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.0"
+        let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        return v + " (" + b + ")"
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Card {
+                VStack(spacing: 14) {
+                    ZStack {
+                        Circle().fill(th.a.opacity(0.12)).frame(width: 128, height: 128)
+                            .scaleEffect(shown ? 1 : 0.4)
+                        Circle().fill(th.a).frame(width: 90, height: 90)
+                        Text("tA")
+                            .font(.system(size: 36, weight: .heavy, design: .rounded))
+                            .foregroundColor(.white)
+                    }
+                    .scaleEffect(shown ? 1 : 0.5)
+                    .rotationEffect(.degrees(shown ? 0 : -25))
+                    TText("tec-Ali", size: 32, weight: .bold)
+                    TText(tr(de, "Design & development", "Design & Entwicklung"), size: 15, color: th.sub)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .opacity(shown ? 1 : 0)
+            }
+            Reveal(index: 1) {
+                Card(title: "App") {
+                    InfoRow(label: "Name", value: "Scooter Control")
+                    InfoRow(label: "Version", value: version)
+                    InfoRow(label: tr(de, "Made by", "Erstellt von"), value: "tec-Ali")
+                }
+            }
+            Reveal(index: 2) {
+                TText("© 2026 tec-Ali", size: 13, color: th.sub)
+            }
+        }
+        .onAppear { withAnimation(.spring(response: 0.6, dampingFraction: 0.62)) { shown = true } }
     }
 }

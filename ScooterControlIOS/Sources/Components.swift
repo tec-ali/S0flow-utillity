@@ -1,130 +1,154 @@
 import SwiftUI
 import UIKit
 
-enum Neon {
-    static let bg = Color(hex: 0x03060C)
-    static let card = Color(hex: 0x050B14)
-    static let cardTop = Color(hex: 0x08182B)
-    static let primary = Color(hex: 0x0088FF)
-    static let bright = Color(hex: 0x5CB8FF)
-    static let text = Color(hex: 0xB0D4FF)
-    static let dim = Color(hex: 0x7391B8)
-    static let glow = Color(hex: 0x0088FF).opacity(0.35)
-    static let glowSoft = Color(hex: 0x0088FF).opacity(0.15)
-    static let warn = Color(hex: 0xFFB020)
-}
-
 extension Color {
     init(hex: UInt32) {
         self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
     }
 }
 
-enum BootState { static var played = false }
+enum Accent: String, CaseIterable, Identifiable {
+    case blue, red, green
+    var id: String { rawValue }
 
-let GAUGE_MAX = 35.0
-
-func mono(_ size: CGFloat, _ bold: Bool = false) -> Font {
-    .system(size: size, weight: bold ? .bold : .regular, design: .monospaced)
-}
-
-func tr(_ de: Bool, _ en: String, _ deText: String) -> String { de ? deText : en }
-func fmt1(_ v: Double) -> String { String(format: "%.1f", v) }
-
-@MainActor
-enum Haptics {
-    static func tap() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
-    static func tick() { UISelectionFeedbackGenerator().selectionChanged() }
-}
-
-struct TText: View {
-    let text: String
-    let size: CGFloat
-    let bold: Bool
-    let color: Color
-
-    init(_ text: String, size: CGFloat = 13, bold: Bool = false, color: Color = Neon.text) {
-        self.text = text
-        self.size = size
-        self.bold = bold
-        self.color = color
+    var color: Color {
+        switch self {
+        case .blue: return Color(hex: 0x2F7CF6)
+        case .red: return Color(hex: 0xE5484D)
+        case .green: return Color(hex: 0x2FA36B)
+        }
     }
 
-    var body: some View {
-        Text(text).font(mono(size, bold)).foregroundColor(color)
-    }
-}
-
-struct SubLabel: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View { TText(text, size: 11, color: Neon.dim).padding(.top, 2) }
-}
-
-struct NeonCard<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) { content() }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(LinearGradient(colors: [Neon.cardTop, Neon.card], startPoint: .top, endPoint: .bottom))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Neon.glow, lineWidth: 1))
-            .shadow(color: Neon.primary.opacity(0.18), radius: 12)
-    }
-}
-
-struct SectionHeader<Trailing: View>: View {
-    let title: String
-    @ViewBuilder let trailing: () -> Trailing
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                TText("> " + title, size: 15, bold: true, color: Neon.primary)
-                Spacer()
-                trailing()
-            }
-            Rectangle().fill(Neon.glow).frame(height: 1)
+    func name(_ de: Bool) -> String {
+        switch self {
+        case .blue: return tr(de, "Blue", "Blau")
+        case .red: return tr(de, "Red", "Rot")
+        case .green: return tr(de, "Green", "Grün")
         }
     }
 }
 
-extension SectionHeader where Trailing == EmptyView {
-    init(_ title: String) {
-        self.title = title
-        self.trailing = { EmptyView() }
+/// Farbthema und Hell/Dunkel-Modus, wird gespeichert.
+final class ThemeStore: ObservableObject {
+    @Published var accent: Accent { didSet { UserDefaults.standard.set(accent.rawValue, forKey: "accent") } }
+    @Published var dark: Bool { didSet { UserDefaults.standard.set(dark, forKey: "dark") } }
+
+    init() {
+        let d = UserDefaults.standard
+        _accent = Published(initialValue: Accent(rawValue: d.string(forKey: "accent") ?? "") ?? .blue)
+        _dark = Published(initialValue: d.object(forKey: "dark") as? Bool ?? true)
+    }
+
+    var a: Color { accent.color }
+    var bg: Color { dark ? Color(hex: 0x0E0F12) : Color(hex: 0xF2F2F5) }
+    var card: Color { dark ? Color(hex: 0x17191D) : Color.white }
+    var raised: Color { dark ? Color(hex: 0x23262C) : Color(hex: 0xECEDF0) }
+    var text: Color { dark ? Color(hex: 0xF2F3F5) : Color(hex: 0x15171C) }
+    var sub: Color { dark ? Color(hex: 0x8E949E) : Color(hex: 0x6B7079) }
+    var line: Color { dark ? Color.white.opacity(0.07) : Color.black.opacity(0.07) }
+    let warn = Color(hex: 0xF0A020)
+}
+
+let GAUGE_MAX = 35.0
+
+func sf(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight) }
+func mono(_ size: CGFloat, _ bold: Bool = false) -> Font { .system(size: size, weight: bold ? .bold : .regular, design: .monospaced) }
+func tr(_ de: Bool, _ en: String, _ deText: String) -> String { de ? deText : en }
+func fmt1(_ v: Double) -> String { String(format: "%.1f", v) }
+
+let pageSpring = Animation.spring(response: 0.42, dampingFraction: 0.86)
+
+@MainActor
+enum Haptics {
+    static func tap() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    static func tick() { UISelectionFeedbackGenerator().selectionChanged() }
+}
+
+struct TText: View {
+    @EnvironmentObject var th: ThemeStore
+    let text: String
+    let size: CGFloat
+    let weight: Font.Weight
+    let color: Color?
+
+    init(_ text: String, size: CGFloat = 15, weight: Font.Weight = .regular, color: Color? = nil) {
+        self.text = text
+        self.size = size
+        self.weight = weight
+        self.color = color
+    }
+
+    var body: some View {
+        Text(text).font(sf(size, weight)).foregroundColor(color ?? th.text)
     }
 }
 
-struct NeonButtonStyle: ButtonStyle {
+struct Caption: View {
+    @EnvironmentObject var th: ThemeStore
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text.uppercased()).font(sf(12, .semibold)).tracking(0.6).foregroundColor(th.sub)
+    }
+}
+
+struct Card<Content: View>: View {
+    @EnvironmentObject var th: ThemeStore
+    var title: String? = nil
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let t = title { Caption(t) }
+            content()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(th.card))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(th.line, lineWidth: 1))
+    }
+}
+
+struct PressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: configuration.isPressed)
+    }
+}
+
+enum BtnKind { case primary, secondary }
+
+struct BtnStyle: ButtonStyle {
+    let th: ThemeStore
+    let kind: BtnKind
     let selected: Bool
     let enabled: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        let pressed = configuration.isPressed
-        let fg = !enabled ? Neon.primary.opacity(0.4) : (selected ? Neon.bright : Neon.primary)
-        let border = !enabled ? Neon.primary.opacity(0.3) : (selected ? Neon.bright : Neon.primary)
-        let fill = selected ? Neon.primary.opacity(0.28) : (pressed ? Neon.primary.opacity(0.16) : Neon.card)
+        let p = configuration.isPressed
+        let filled = kind == .primary || selected
         return configuration.label
-            .font(mono(13, true))
-            .foregroundColor(fg)
+            .font(sf(15, .semibold))
+            .foregroundColor(filled ? .white : th.text)
             .padding(.horizontal, 16)
-            .padding(.vertical, 11)
-            .background(Capsule().fill(fill))
-            .overlay(Capsule().stroke(border, lineWidth: 1))
-            .shadow(color: selected ? Neon.primary.opacity(0.5) : .clear, radius: 8)
-            .scaleEffect(pressed ? 0.95 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.55), value: pressed)
-            .animation(.easeInOut(duration: 0.16), value: selected)
+            .padding(.vertical, 13)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(filled ? th.a : th.raised))
+            .opacity(enabled ? 1 : 0.4)
+            .scaleEffect(p ? 0.96 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: p)
+            .animation(.easeInOut(duration: 0.2), value: selected)
     }
 }
 
-struct NeonButton: View {
+struct Btn: View {
+    @EnvironmentObject var th: ThemeStore
     let text: String
-    var enabled = true
+    var icon: String? = nil
+    var kind: BtnKind = .secondary
     var selected = false
+    var enabled = true
     var fill = true
     let action: () -> Void
 
@@ -133,26 +157,14 @@ struct NeonButton: View {
             Haptics.tap()
             action()
         } label: {
-            Text(text)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .frame(maxWidth: fill ? .infinity : nil)
+            HStack(spacing: 8) {
+                if let i = icon { Image(systemName: i) }
+                Text(text).lineLimit(1).minimumScaleFactor(0.6)
+            }
+            .frame(maxWidth: fill ? .infinity : nil)
         }
-        .buttonStyle(NeonButtonStyle(selected: selected, enabled: enabled))
+        .buttonStyle(BtnStyle(th: th, kind: kind, selected: selected, enabled: enabled))
         .disabled(!enabled)
-    }
-}
-
-struct RowStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        let pressed = configuration.isPressed
-        return configuration.label
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Neon.bg))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(pressed ? Neon.bright : Neon.glow, lineWidth: 1))
-            .scaleEffect(pressed ? 0.97 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: pressed)
     }
 }
 
@@ -163,11 +175,58 @@ struct CommandGrid: View {
     let onCmd: (Cmd) -> Void
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             ForEach(items) { c in
-                NeonButton(text: c.name, enabled: enabled, selected: c.name == selected) { onCmd(c) }
+                Btn(text: c.name, selected: c.name == selected, enabled: enabled) { onCmd(c) }
             }
         }
+    }
+}
+
+struct SegItem<T: Hashable>: Identifiable {
+    let value: T
+    let icon: String
+    let label: String
+    var id: T { value }
+}
+
+/// Umschalter mit gleitender Markierung.
+struct Segmented<T: Hashable>: View {
+    @EnvironmentObject var th: ThemeStore
+    let items: [SegItem<T>]
+    let selected: T
+    let pick: (T) -> Void
+    @Namespace private var ns
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(items) { item in
+                Button {
+                    Haptics.tick()
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { pick(item.value) }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: item.icon)
+                        Text(item.label)
+                    }
+                    .font(sf(15, .semibold))
+                    .foregroundColor(selected == item.value ? .white : th.text)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .background {
+                        if selected == item.value {
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(th.a)
+                                .matchedGeometryEffect(id: "seg", in: ns)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(th.raised))
     }
 }
 
@@ -179,13 +238,15 @@ struct StatusDot: View {
         TimelineView(.animation) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
             let a = pulsing ? 0.625 + 0.375 * cos(t * .pi / 0.9) : 1.0
-            Circle().fill(color).frame(width: 10, height: 10).shadow(color: color, radius: 4).opacity(a)
+            Circle().fill(color).frame(width: 10, height: 10).opacity(a)
         }
         .frame(width: 10, height: 10)
     }
 }
 
 struct RadarPulse: View {
+    let color: Color
+
     var body: some View {
         TimelineView(.animation) { ctx in
             let phase = CGFloat(ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8)
@@ -196,16 +257,17 @@ struct RadarPulse: View {
                     let ph = (phase + CGFloat(i) / 3).truncatingRemainder(dividingBy: 1)
                     let r = maxR * ph
                     let rect = CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)
-                    g.stroke(Path(ellipseIn: rect), with: .color(Neon.primary.opacity(Double((1 - ph) * 0.7))), lineWidth: 1.5)
+                    g.stroke(Path(ellipseIn: rect), with: .color(color.opacity(Double((1 - ph) * 0.7))), lineWidth: 1.5)
                 }
-                g.fill(Path(ellipseIn: CGRect(x: c.x - 3, y: c.y - 3, width: 6, height: 6)), with: .color(Neon.primary))
+                g.fill(Path(ellipseIn: CGRect(x: c.x - 3, y: c.y - 3, width: 6, height: 6)), with: .color(color))
             }
         }
-        .frame(width: 44, height: 44)
+        .frame(width: 40, height: 40)
     }
 }
 
 struct SignalBars: View {
+    @EnvironmentObject var th: ThemeStore
     let rssi: Int
 
     var body: some View {
@@ -213,7 +275,7 @@ struct SignalBars: View {
         HStack(alignment: .bottom, spacing: 2) {
             ForEach(0..<4, id: \.self) { i in
                 RoundedRectangle(cornerRadius: 1)
-                    .fill(i < level ? Neon.primary : Neon.glow)
+                    .fill(i < level ? th.a : th.raised)
                     .frame(width: 3, height: 5 + CGFloat(i) * 3)
             }
         }
@@ -221,15 +283,16 @@ struct SignalBars: View {
 }
 
 struct IdleBar: View {
+    @EnvironmentObject var th: ThemeStore
     let progress: Double
     let active: Bool
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(Neon.glowSoft)
+                Capsule().fill(th.raised)
                 Capsule()
-                    .fill(active ? Neon.primary : Neon.dim)
+                    .fill(active ? th.a : th.sub)
                     .frame(width: geo.size.width * CGFloat(min(max(progress, 0), 1)))
             }
         }
@@ -238,39 +301,41 @@ struct IdleBar: View {
     }
 }
 
-struct NeonField: View {
+struct Field: View {
+    @EnvironmentObject var th: ThemeStore
     let label: String
     @Binding var text: String
     var keyboard: UIKeyboardType = .default
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            TText(label, size: 11, color: Neon.dim)
+        VStack(alignment: .leading, spacing: 6) {
+            TText(label, size: 12, weight: .medium, color: th.sub)
             TextField("", text: $text)
-                .font(mono(14))
-                .foregroundColor(Neon.text)
+                .font(.system(size: 16, design: .monospaced))
+                .foregroundColor(th.text)
                 .keyboardType(keyboard)
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled()
                 .focused($focused)
-                .tint(Neon.bright)
+                .tint(th.a)
                 .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Neon.bg))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(focused ? Neon.bright : Neon.glow, lineWidth: 1))
+                .padding(.vertical, 11)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(th.raised))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(focused ? th.a : Color.clear, lineWidth: 1.5))
                 .animation(.easeInOut(duration: 0.15), value: focused)
         }
     }
 }
 
-/// Wisch-Slider wie die Helligkeit bei Android: wischen oder tippen, beim Loslassen wird der Wert übernommen.
+/// Wisch-Slider: wischen oder tippen, beim Loslassen wird der Wert übernommen.
 struct ValueSlider: View {
+    @EnvironmentObject var th: ThemeStore
     let value: Int
     let minV: Int
     let maxV: Int
     var enabled = true
-    var height: CGFloat = 64
+    var height: CGFloat = 60
     var tickStep = 1
     var showBolt = false
     let format: (Int) -> String
@@ -285,26 +350,26 @@ struct ValueSlider: View {
             let w = geo.size.width
             let fillW = max(0, min(w, w * frac))
             ZStack(alignment: .leading) {
-                Rectangle().fill(Neon.bg)
-                Rectangle()
-                    .fill(LinearGradient(colors: [Neon.primary.opacity(0.18), Neon.primary.opacity(0.75)], startPoint: .leading, endPoint: .trailing))
-                    .frame(width: fillW)
+                Rectangle().fill(th.raised)
+                Rectangle().fill(th.a.opacity(0.85)).frame(width: fillW)
                 if tickStep > 0 {
                     ForEach(Array(stride(from: minV, through: maxV, by: tickStep)), id: \.self) { i in
                         let x = w * CGFloat(i - minV) / span
                         Rectangle()
-                            .fill(x <= fillW ? Neon.bright.opacity(0.55) : Neon.primary.opacity(0.22))
-                            .frame(width: 1, height: height * 0.12)
-                            .position(x: x, y: height * 0.86)
+                            .fill(x <= fillW ? Color.white.opacity(0.45) : th.sub.opacity(0.35))
+                            .frame(width: 1, height: height * 0.14)
+                            .position(x: x, y: height * 0.84)
                     }
                 }
-                Rectangle().fill(Neon.bright).frame(width: 3).offset(x: fillW - 1.5)
+                Capsule().fill(Color.white).frame(width: 4, height: height * 0.5).offset(x: max(fillW - 8, 4))
                 HStack {
                     if showBolt {
-                        Image(systemName: "bolt.fill").foregroundColor(Neon.bright)
+                        Image(systemName: "bolt.fill").foregroundColor(frac > 0.08 ? .white : th.a)
                     }
                     Spacer()
-                    Text(format(shown)).font(mono(height >= 56 ? 18 : 14, true)).foregroundColor(.white)
+                    Text(format(shown))
+                        .font(.system(size: height >= 56 ? 19 : 15, weight: .bold).monospacedDigit())
+                        .foregroundColor(frac > 0.85 ? .white : th.text)
                 }
                 .padding(.horizontal, 18)
             }
@@ -328,9 +393,8 @@ struct ValueSlider: View {
             )
         }
         .frame(height: height)
-        .clipShape(RoundedRectangle(cornerRadius: height / 2.6, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: height / 2.6, style: .continuous).stroke(Neon.primary.opacity(0.7), lineWidth: 1))
-        .opacity(enabled ? 1 : 0.4)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .opacity(enabled ? 1 : 0.45)
         .animation(draft == nil ? Animation.spring(response: 0.35, dampingFraction: 0.75) : nil, value: shown)
     }
 
@@ -341,7 +405,9 @@ struct ValueSlider: View {
     }
 }
 
+/// Tacho: Zeichnung und Animation unverändert, nur die Farben kommen aus dem Thema.
 struct SpeedGauge: View {
+    @EnvironmentObject var th: ThemeStore
     let speed: Double?
     let limit: Int
     let live: Bool
@@ -350,16 +416,16 @@ struct SpeedGauge: View {
     var body: some View {
         let frac = min(max((speed ?? 0) / GAUGE_MAX, 0), 1)
         let over = speed != nil && (speed ?? 0) > Double(limit) + 0.5
-        let arc = over ? Neon.warn : Neon.primary
+        let arc = over ? th.warn : th.a
         let limitFrac = min(max(Double(limit) / GAUGE_MAX, 0), 1)
         let tipAngle = (126 + 288 * frac) * Double.pi / 180
         ZStack {
             Circle().trim(from: 0, to: 0.8)
-                .stroke(Neon.glowSoft, style: StrokeStyle(lineWidth: 16, lineCap: .round))
+                .stroke(th.a.opacity(0.15), style: StrokeStyle(lineWidth: 16, lineCap: .round))
                 .rotationEffect(.degrees(126))
             ForEach(0..<8, id: \.self) { i in
                 Capsule()
-                    .fill(Neon.dim.opacity(i % 2 == 0 ? 0.9 : 0.5))
+                    .fill(th.sub.opacity(i % 2 == 0 ? 0.9 : 0.5))
                     .frame(width: i % 2 == 0 ? 2 : 1, height: i % 2 == 0 ? 12 : 7)
                     .offset(y: -(radius - 24))
                     .rotationEffect(.degrees(126 + 288 * Double(i) / 7 + 90))
@@ -372,7 +438,7 @@ struct SpeedGauge: View {
                 .stroke(arc, style: StrokeStyle(lineWidth: 16, lineCap: .round))
                 .rotationEffect(.degrees(126))
             Capsule()
-                .fill(Neon.text)
+                .fill(th.text)
                 .frame(width: 3, height: 30)
                 .offset(y: -radius)
                 .rotationEffect(.degrees(126 + 288 * limitFrac + 90))
@@ -391,7 +457,7 @@ struct SpeedGauge: View {
                     .foregroundColor(arc)
                     .contentTransition(.numericText())
                 TText("km/h", size: 15)
-                TText("LIMIT \(limit)", size: 12, color: Neon.dim)
+                TText("LIMIT \(limit)", size: 12, color: th.sub)
             }
         }
         .frame(width: 2 * radius, height: 2 * radius)
@@ -403,97 +469,53 @@ struct SpeedGauge: View {
     }
 }
 
-struct CollapsibleCard<Content: View>: View {
-    let title: String
-    var badge: String? = nil
-    @ViewBuilder let content: () -> Content
-    @State private var open = false
-
-    var body: some View {
-        NeonCard {
-            Button {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { open.toggle() }
-            } label: {
-                HStack(spacing: 10) {
-                    TText("> " + title, size: 15, bold: true, color: Neon.primary)
-                    Spacer()
-                    if let b = badge { TText(b, size: 11, color: Neon.dim) }
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(Neon.primary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if open {
-                VStack(alignment: .leading, spacing: 12) { content() }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-    }
-}
-
-/// Blendet die Karten beim ersten Start gestaffelt ein.
+/// Blendet Inhalte beim Öffnen einer Seite gestaffelt ein.
 struct Reveal<Content: View>: View {
     let index: Int
     @ViewBuilder let content: () -> Content
-    @State private var shown = BootState.played
+    @State private var shown = false
 
     var body: some View {
         content()
             .opacity(shown ? 1 : 0)
-            .offset(y: shown ? 0 : 20)
+            .offset(y: shown ? 0 : 16)
             .onAppear {
-                if !shown {
-                    withAnimation(.easeOut(duration: 0.42).delay(0.09 * Double(index))) { shown = true }
-                }
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.85).delay(0.06 * Double(index))) { shown = true }
             }
     }
 }
 
-struct BootHeader: View {
-    let de: Bool
-    let onToggle: () -> Void
-    @State private var count = BootState.played ? 14 : 0
-    private let full = "> SCOOTER_CTRL"
+/// Menü-Symbol, das sich beim Öffnen in ein X verwandelt.
+struct MenuIcon: View {
+    let open: Bool
+    let color: Color
+
+    var body: some View {
+        ZStack {
+            Capsule().fill(color).frame(width: 20, height: 2.2)
+                .rotationEffect(.degrees(open ? 45 : 0))
+                .offset(y: open ? 0 : -6)
+            Capsule().fill(color).frame(width: 20, height: 2.2)
+                .scaleEffect(x: open ? 0.1 : 1)
+                .opacity(open ? 0 : 1)
+            Capsule().fill(color).frame(width: 20, height: 2.2)
+                .rotationEffect(.degrees(open ? -45 : 0))
+                .offset(y: open ? 0 : 6)
+        }
+        .frame(width: 24, height: 24)
+    }
+}
+
+struct InfoRow: View {
+    @EnvironmentObject var th: ThemeStore
+    let label: String
+    let value: String
 
     var body: some View {
         HStack {
-            HStack(spacing: 4) {
-                TText(String(full.prefix(count)), size: 20, bold: true, color: Neon.primary)
-                TimelineView(.animation) { ctx in
-                    let a = (cos(ctx.date.timeIntervalSinceReferenceDate * .pi / 0.65) + 1) / 2
-                    Rectangle().fill(Neon.primary).frame(width: 10, height: 20).opacity(0.1 + 0.9 * a)
-                }
-                .frame(width: 10, height: 20)
-            }
+            TText(label, size: 15, color: th.sub)
             Spacer()
-            NeonButton(text: de ? "EN" : "DE", fill: false, action: onToggle)
+            TText(value, size: 15, weight: .medium)
         }
-        .task {
-            guard count < full.count else { return }
-            for i in 1...full.count {
-                count = i
-                try? await Task.sleep(nanoseconds: 55_000_000)
-            }
-        }
-    }
-}
-
-struct AmbientBackground: View {
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: false)) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate
-            let phase = CGFloat((sin(t * 2 * .pi / 18) + 1) / 2)
-            GeometryReader { geo in
-                let w = geo.size.width
-                ZStack {
-                    RadialGradient(colors: [Neon.primary.opacity(0.17), .clear], center: UnitPoint(x: 0.15 + 0.7 * phase, y: -0.04), startRadius: 0, endRadius: w * 0.95)
-                    RadialGradient(colors: [Neon.primary.opacity(0.11), .clear], center: UnitPoint(x: 0.85 - 0.7 * phase, y: 1.03), startRadius: 0, endRadius: w * 0.85)
-                }
-            }
-        }
-        .allowsHitTesting(false)
     }
 }
