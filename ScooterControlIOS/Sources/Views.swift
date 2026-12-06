@@ -343,7 +343,7 @@ struct HomePage: View {
             Reveal(index: 1) {
                 Card {
                     SpeedGauge(speed: ctrl.speedKmh, limit: ctrl.limitValue, live: ctrl.ready,
-                               gaugeMax: max(GAUGE_MAX, Double(ctrl.model.maxKmh) + 5))
+                               gaugeMax: max(GAUGE_MAX, Double(ctrl.maxKmh) + 5))
                         .frame(maxWidth: .infinity)
                     if ctrl.rideActive {
                         TText("GPS " + (ctrl.gpsKmh.map(fmt1) ?? "--") + " km/h", size: 13, color: th.sub)
@@ -376,7 +376,7 @@ struct HomePage: View {
             Reveal(index: 2) { TelemetryCard(ctrl: ctrl, de: de) }
             Reveal(index: 2) {
                 Card(title: tr(de, "Speed limit", "Tempolimit") + " · " + modelLabel(ctrl.model, de)) {
-                    ValueSlider(value: ctrl.limitValue, minV: ctrl.model.minKmh, maxV: ctrl.model.maxKmh, enabled: ctrl.ready, showBolt: true,
+                    ValueSlider(value: ctrl.limitValue, minV: ctrl.model.minKmh, maxV: ctrl.maxKmh, enabled: ctrl.ready, showBolt: true,
                                 format: { "\($0) km/h" }, onCommit: { ctrl.setSpeedLimit($0) })
                     TText(sentText, size: 13, color: ctrl.lastSentLimit == nil ? th.sub : th.a)
                         .id(ctrl.sentTick)
@@ -476,7 +476,7 @@ struct ConnectionPage: View {
                     } else if let known = ctrl.connectedModel {
                         Card(title: tr(de, "Your e-scooter", "Dein E-Roller")) {
                             InfoRow(label: tr(de, "Model", "Modell"), value: modelLabel(known, de))
-                            InfoRow(label: tr(de, "Speed range", "Tempobereich"), value: "\(known.minKmh)–\(known.maxKmh) km/h")
+                            InfoRow(label: tr(de, "Speed range", "Tempobereich"), value: "\(known.minKmh)–\(topKmh(known, extended: ctrl.extendedRange)) km/h")
                             InfoRow(label: "Bluetooth", value: ctrl.deviceName ?? "")
                             Btn(text: tr(de, "Change model", "Modell ändern"), icon: "pencil") {
                                 withAnimation(pageSpring) { ctrl.changeModel() }
@@ -611,7 +611,7 @@ struct CopPage: View {
             }
             Reveal(index: 2) {
                 Card(title: tr(de, "Limit after reset", "Limit nach dem Reset")) {
-                    ValueSlider(value: ctrl.autoResetKmh, minV: ctrl.model.minKmh, maxV: ctrl.model.maxKmh, height: 50, showBolt: true,
+                    ValueSlider(value: ctrl.autoResetKmh, minV: ctrl.model.minKmh, maxV: ctrl.maxKmh, height: 50, showBolt: true,
                                 format: { "\($0) km/h" }, onCommit: { ctrl.setAutoReset($0) })
                 }
             }
@@ -648,16 +648,31 @@ struct ModesPage: View {
 
 struct ScooterPage: View {
     @ObservedObject var ctrl: ScooterController
+    @EnvironmentObject var th: ThemeStore
     let de: Bool
 
     var body: some View {
         VStack(spacing: 14) {
             Reveal(index: 0) {
+                Card(title: tr(de, "Speed range", "Tempobereich")) {
+                    Segmented(items: [SegItem(value: false, icon: nil, label: tr(de, "Model", "Modell") + " (\(ctrl.model.maxKmh))"),
+                                      SegItem(value: true, icon: nil, label: tr(de, "Extended", "Erweitert") + " (\(EXTENDED_MAX_KMH))")],
+                              selected: ctrl.extendedRange) { v in ctrl.setExtendedRange(v) }
+                    TText(ctrl.extendedRange
+                          ? tr(de, "Limit, Cop Mode and km/h codes go up to \(EXTENDED_MAX_KMH) km/h. How fast the scooter really gets depends on motor, battery and firmware. Brakes and tyres are built for much lower speeds.",
+                               "Limit, Cop Mode und km/h-Codes gehen bis \(EXTENDED_MAX_KMH) km/h. Wie schnell der Roller wirklich wird, hängt von Motor, Akku und Firmware ab. Bremsen und Reifen sind für deutlich weniger ausgelegt.")
+                          : tr(de, "Uses the range of your model (\(ctrl.model.minKmh)–\(ctrl.model.maxKmh) km/h).",
+                               "Nutzt den Bereich deines Modells (\(ctrl.model.minKmh)–\(ctrl.model.maxKmh) km/h)."),
+                          size: 13, color: ctrl.extendedRange ? th.warn : th.sub)
+                }
+                .animation(pageSpring, value: ctrl.extendedRange)
+            }
+            Reveal(index: 1) {
                 Card(title: "Bluetooth") {
                     CommandGrid(items: Commands.bluetooth, enabled: ctrl.ready, selected: nil) { ctrl.sendCmd($0) }
                 }
             }
-            Reveal(index: 1) {
+            Reveal(index: 2) {
                 Card(title: tr(de, "Lock", "Schloss")) {
                     CommandGrid(items: Commands.lock, enabled: ctrl.ready, selected: nil) { ctrl.sendCmd($0) }
                 }

@@ -75,6 +75,8 @@ final class ScooterController: NSObject, ObservableObject {
     @Published private(set) var suggestedModel: ScooterModel? = nil
     @Published private(set) var savedScooters: [SavedScooter] = []
     @Published private(set) var connectedId: String? = nil
+    /// Erweiterter Tempobereich bis EXTENDED_MAX_KMH für alle Modelle.
+    @Published private(set) var extendedRange: Bool
 
     private var central: CBCentralManager?
     private var pendingScan = false
@@ -141,9 +143,11 @@ final class ScooterController: NSObject, ObservableObject {
         _batOffset = Published(initialValue: d.string(forKey: "batOffset") ?? "19")
         let m = ScooterModels.byId(d.string(forKey: "lastModelId")) ?? ScooterModels.generic
         _model = Published(initialValue: m)
-        _limitValue = Published(initialValue: clampInt(d.object(forKey: "limitValue") as? Int ?? 22, m.minKmh, m.maxKmh))
+        let ext = d.bool(forKey: "extendedRange")
+        _extendedRange = Published(initialValue: ext)
+        _limitValue = Published(initialValue: clampInt(d.object(forKey: "limitValue") as? Int ?? 22, m.minKmh, topKmh(m, extended: ext)))
         _idleTimeoutSec = Published(initialValue: clampInt(d.object(forKey: "idleTimeoutSec") as? Int ?? 25, 1, 120))
-        _autoResetKmh = Published(initialValue: clampInt(d.object(forKey: "autoResetKmh") as? Int ?? 22, m.minKmh, m.maxKmh))
+        _autoResetKmh = Published(initialValue: clampInt(d.object(forKey: "autoResetKmh") as? Int ?? 22, m.minKmh, topKmh(m, extended: ext)))
         super.init()
         savedScooters = loadSavedScooters()
         location.delegate = self
@@ -207,12 +211,12 @@ final class ScooterController: NSObject, ObservableObject {
     private func applyModel(_ m: ScooterModel) {
         model = m
         defaults.set(m.id, forKey: "lastModelId")
-        let l = clampInt(limitValue, m.minKmh, m.maxKmh)
+        let l = clampInt(limitValue, m.minKmh, topKmh(m, extended: extendedRange))
         if l != limitValue {
             limitValue = l
             defaults.set(l, forKey: "limitValue")
         }
-        let r = clampInt(autoResetKmh, m.minKmh, m.maxKmh)
+        let r = clampInt(autoResetKmh, m.minKmh, topKmh(m, extended: extendedRange))
         if r != autoResetKmh { setAutoReset(r) }
     }
 
@@ -229,6 +233,16 @@ final class ScooterController: NSObject, ObservableObject {
         needsModelPick = false
         applyModel(m)
         log("Saved " + String(id.prefix(8)) + " as " + m.fullName)
+    }
+
+    /// Aktuelle Obergrenze für Slider, Codes und Senden.
+    var maxKmh: Int { topKmh(model, extended: extendedRange) }
+
+    func setExtendedRange(_ on: Bool) {
+        extendedRange = on
+        defaults.set(on, forKey: "extendedRange")
+        applyModel(model)
+        log(on ? "Extended range on (max \(maxKmh) km/h)" : "Extended range off (max \(maxKmh) km/h)")
     }
 
     func changeModel() {
@@ -543,7 +557,7 @@ final class ScooterController: NSObject, ObservableObject {
     }
 
     func setSpeedLimit(_ kmh: Int, auto: Bool = false) {
-        let v = clampInt(kmh, model.minKmh, model.maxKmh)
+        let v = clampInt(kmh, model.minKmh, maxKmh)
         limitValue = v
         defaults.set(v, forKey: "limitValue")
         if sendBytes(speedLimitFrame(v), auto ? "auto limit \(v) km/h" : "limit \(v) km/h") {
@@ -644,7 +658,7 @@ final class ScooterController: NSObject, ObservableObject {
     }
 
     func setAutoReset(_ kmh: Int) {
-        autoResetKmh = clampInt(kmh, model.minKmh, model.maxKmh)
+        autoResetKmh = clampInt(kmh, model.minKmh, maxKmh)
         defaults.set(autoResetKmh, forKey: "autoResetKmh")
     }
 

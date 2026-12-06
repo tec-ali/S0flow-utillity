@@ -229,14 +229,14 @@ struct CodesPage: View {
                 }
             }
             Reveal(index: 1) {
-                Card(title: "km/h-Codes · " + modelLabel(view, de) + " (\(view.minKmh)–\(view.maxKmh) km/h)") {
+                Card(title: "km/h-Codes · " + modelLabel(view, de) + " (\(view.minKmh)–\(topKmh(view, extended: ctrl.extendedRange)) km/h)") {
                     TText(active
                           ? tr(de, "Tap a code to copy it. Send sets the limit on the connected scooter.",
                                "Code antippen zum Kopieren. Senden setzt das Limit am verbundenen Roller.")
                           : tr(de, "Viewing only. Sending works for the model of your connected scooter.",
                                "Nur Ansicht. Senden geht für das Modell deines verbundenen Rollers."),
                           size: 13, color: th.sub)
-                    ForEach(speedCodes(view)) { c in
+                    ForEach(speedCodes(view, extended: ctrl.extendedRange)) { c in
                         HStack(spacing: 10) {
                             TText("\(c.kmh) km/h", size: 15, weight: .semibold)
                                 .frame(width: 70, alignment: .leading)
