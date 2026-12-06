@@ -53,6 +53,13 @@ func speedLimitFrame(_ kmh: Int) -> Data {
     return Data([0xD7, 0x07, 0xA9, 0x00, UInt8(hi), UInt8(lo), UInt8(sum)])
 }
 
+/// Advanced-Mode-Frame D7 06 A3 00 <Wert> <Prüfsumme>, Wert 0–254 (wie SoHacks' Advanced-Dropdown).
+func advancedModeFrame(_ mode: Int) -> Data {
+    let v = clampInt(mode, 0, 254)
+    let sum = (0x06 + 0xA3 + 0x00 + v) & 0xFF
+    return Data([0xD7, 0x06, 0xA3, 0x00, UInt8(v), UInt8(sum)])
+}
+
 func hexBytes(_ bytes: [UInt8]) -> String { bytes.map { String(format: "%02X", $0) }.joined() }
 func hexData(_ data: Data) -> String { hexBytes([UInt8](data)) }
 

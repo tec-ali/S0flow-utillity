@@ -650,6 +650,7 @@ struct ScooterPage: View {
     @ObservedObject var ctrl: ScooterController
     @EnvironmentObject var th: ThemeStore
     let de: Bool
+    @State private var advMode = 10
 
     var body: some View {
         VStack(spacing: 14) {
@@ -673,6 +674,21 @@ struct ScooterPage: View {
                 }
             }
             Reveal(index: 2) {
+                Card(title: tr(de, "Advanced mode (experimental)", "Advanced-Modus (Experiment)")) {
+                    TText(tr(de, "Sends a raw mode value 1–254 (D706A3…). Modes 0–3 are Eco/Normal/Sport/Dev; higher values are undocumented — nobody knows what they do. Try with the scooter on a stand, wheel in the air.",
+                             "Sendet einen rohen Mode-Wert 1–254 (D706A3…). 0–3 sind Eco/Normal/Sport/Dev; höhere Werte sind undokumentiert — keiner weiß, was sie tun. Teste mit aufgebocktem Roller, Rad in der Luft."),
+                          size: 13, color: th.sub)
+                    ValueSlider(value: advMode, minV: 1, maxV: 254, enabled: ctrl.ready, height: 50, tickStep: 0,
+                                format: { "Mode \($0)" }, onCommit: { advMode = $0 })
+                    Btn(text: tr(de, "Send mode", "Mode senden") + " \(advMode)", icon: "paperplane.fill", kind: .primary, enabled: ctrl.ready) {
+                        ctrl.sendAdvancedMode(advMode)
+                    }
+                    TText(tr(de, "After trying a mode, set your speed limit again and check if it holds above 30.",
+                             "Nach einem Mode das Tempolimit neu setzen und prüfen, ob es über 30 hält."),
+                          size: 12, color: th.sub)
+                }
+            }
+            Reveal(index: 3) {
                 Card(title: tr(de, "Lock", "Schloss") + " · " + modelLabel(ctrl.model, de)) {
                     TText(tr(de, "Two variants. If one does nothing, use the other — your scooter only reacts to one.",
                              "Zwei Varianten. Wenn eine nichts tut, nimm die andere — dein Roller reagiert nur auf eine."),

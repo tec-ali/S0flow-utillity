@@ -256,6 +256,12 @@ final class ScooterController: NSObject, ObservableObject {
         log(on ? "Extended range on (max \(maxKmh) km/h)" : "Extended range off (max \(maxKmh) km/h)")
     }
 
+    /// Sendet einen Advanced-Mode-Wert (1–254). Undokumentiert, zum Ausprobieren.
+    func sendAdvancedMode(_ mode: Int) {
+        let v = clampInt(mode, 1, 254)
+        if sendBytes(advancedModeFrame(v), "advanced mode \(v)") { lastMode = "Mode \(v)" }
+    }
+
     func changeModel() {
         if connectedId != nil { needsModelPick = true }
     }
