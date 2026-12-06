@@ -1,64 +1,113 @@
-name: Build unsigned iOS IPA
+name: Build iOS IPA
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: ["main", "master"]
+    paths:
+      - "ScooterControlIOS/**"
+      - ".github/workflows/build-ipa.yml"
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_VERSION: "2.0"
+
 jobs:
   build-ipa:
-    runs-on: macos-latest
+    runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Generate app icon
-        run: python3 tools/make_icon.py ScooterControl/Assets.xcassets/AppIcon.appiconset/icon.png
+        uses: actions/checkout@v6
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: brew install xcodegen || brew upgrade xcodegen || true
 
-      - name: Bump version from run number
-        run: |
-          sed -i '' "s/CFBundleVersion: \"1\"/CFBundleVersion: \"${{ github.run_number }}\"/" project.yml
-          sed -i '' "s/CFBundleShortVersionString: \"1.0\"/CFBundleShortVersionString: \"1.0.${{ github.run_number }}\"/" project.yml
+      - name: Draw app icon
+        run: python3 ScooterControlIOS/make_icon.py ScooterControlIOS/Resources/Assets.xcassets/AppIcon.appiconset/icon.png
 
       - name: Generate Xcode project
+        working-directory: ScooterControlIOS
         run: xcodegen generate
 
-      - name: Build iOS app
+      - name: Build app (unsigned)
+        id: build
+        working-directory: ScooterControlIOS
         run: |
-          xcodebuild \
-            -project ScooterControl.xcodeproj \
-            -scheme ScooterControl \
-            -configuration Release \
-            -sdk iphoneos \
-            -arch arm64 \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            DEVELOPMENT_TEAM="" \
-            BUILD_DIR=build \
-            build
+          set +e
+          xcodebuild -project ScooterControl.xcodeproj -scheme ScooterControl \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            build > /tmp/xcodebuild.log 2>&1
+          rc=$?
+          grep -E "error:|BUILD (SUCCEEDED|FAILED)" /tmp/xcodebuild.log | head -n 80
+          exit $rc
 
-      - name: Package IPA archive
+      - name: Write job summary
+        if: always() && steps.build.outcome != 'skipped'
         run: |
-          mkdir -p build/Payload ipa_out
-          cp -R build/Release-iphoneos/ScooterControl.app build/Payload/
-          cd build && zip -qry ../ipa_out/ScooterControl.ipa Payload
+          if [ "${{ steps.build.outcome }}" = "success" ]; then
+            echo "### Build erfolgreich" >> "$GITHUB_STEP_SUMMARY"
+          else
+            errs=$(grep -E "error:" /tmp/xcodebuild.log 2>/dev/null | sort -u | head -n 40)
+            [ -z "$errs" ] && errs=$(tail -n 40 /tmp/xcodebuild.log 2>/dev/null)
+            {
+              echo "### Build fehlgeschlagen"
+              echo
+              echo '```'
+              echo "$errs"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: xcodebuild-log
+          path: /tmp/xcodebuild.log
+          if-no-files-found: ignore
+
+      - name: Package IPA
+        run: |
+          app="ScooterControlIOS/build/Build/Products/Release-iphoneos/ScooterControl.app"
+          test -d "$app"
+          mkdir -p ipa_out/Payload
+          cp -R "$app" ipa_out/Payload/
+          cd ipa_out
+          zip -qry "ScooterControl-${APP_VERSION}.${{ github.run_number }}.ipa" Payload
+          rm -rf Payload
+          ls -l
 
       - name: Upload IPA artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
-          name: ScooterControl-1.0.${{ github.run_number }}
-          path: ipa_out/ScooterControl.ipa
+          name: ScooterControl-IPA
+          path: ipa_out/*.ipa
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        id: release
+        continue-on-error: true
+        uses: softprops/action-gh-release@v3
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: ScooterControl v1.0.${{ github.run_number }}
-          files: ipa_out/ScooterControl.ipa
+          tag_name: ios-v${{ env.APP_VERSION }}.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Scooter Control iOS ${{ env.APP_VERSION }}.${{ github.run_number }}
+          files: ipa_out/*.ipa
+          make_latest: false
+
+      - name: Add download link to summary
+        if: steps.release.outcome == 'success'
+        run: |
+          echo "### IPA zum Download" >> "$GITHUB_STEP_SUMMARY"
+          echo "${{ steps.release.outputs.url }}" >> "$GITHUB_STEP_SUMMARY"

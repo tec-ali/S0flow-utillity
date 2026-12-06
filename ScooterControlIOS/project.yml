@@ -1,0 +1,55 @@
+name: ScooterControl
+options:
+  bundleIdPrefix: de.tecali
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "2.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+targets:
+  ScooterControl:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - Resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: de.tecali.scootercontrol
+        PRODUCT_NAME: ScooterControl
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: "NO"
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Scooter Control
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIUserInterfaceStyle: Dark
+        UIRequiresFullScreen: true
+        NSBluetoothAlwaysUsageDescription: Scooter Control verbindet sich per Bluetooth mit deinem Scooter, um Befehle zu senden und Live-Daten zu lesen.
+        NSLocationWhenInUseUsageDescription: Der Standort erkennt bei der Cop-Detection-Fahrt, ob du stehst oder fährst.
+        NSLocationAlwaysAndWhenInUseUsageDescription: Der Standort erkennt bei der Cop-Detection-Fahrt auch im Hintergrund, ob du stehst oder fährst.
+        UIBackgroundModes:
+          - bluetooth-central
+          - location
+schemes:
+  ScooterControl:
+    build:
+      targets:
+        ScooterControl: all
+    run:
+      config: Debug
+    archive:
+      config: Release

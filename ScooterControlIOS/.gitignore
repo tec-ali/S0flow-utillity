@@ -1,0 +1,6 @@
+*.xcodeproj/
+Info.plist
+build/
+DerivedData/
+Resources/Assets.xcassets/AppIcon.appiconset/icon.png
+.DS_Store
