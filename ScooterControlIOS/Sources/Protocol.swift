@@ -27,16 +27,16 @@ enum Commands {
         Cmd(name: "Lock", hex: "D707A0000101A9"),
         Cmd(name: "Unlock", hex: "D707A0000301AB"),
     ]
-    /// SO4 Pro Gen 2: kürzerer Sperr-Befehl (CMD A0, 2 Byte Nutzdaten), wie in SoHacks.
-    static let lockGen2 = [
-        Cmd(name: "Lock", hex: "D706A00001A7"),
-        Cmd(name: "Unlock", hex: "D706A00000A6"),
+    /// Zwei Sperr-Varianten: A = kurzer A0-Befehl (SoHacks Gen 2), B = langer A000-Befehl.
+    /// Je nach Firmware reagiert der Roller nur auf eine davon.
+    static let lockA = [
+        Cmd(name: "Lock A", hex: "D706A00001A7"),
+        Cmd(name: "Unlock A", hex: "D706A00000A6"),
     ]
-
-    /// Passende Sperr-Befehle für das gewählte Modell.
-    static func lock(for modelId: String) -> [Cmd] {
-        modelId == "so4pro2" ? lockGen2 : lock
-    }
+    static let lockB = [
+        Cmd(name: "Lock B", hex: "D707A0000101A9"),
+        Cmd(name: "Unlock B", hex: "D707A0000301AB"),
+    ]
 }
 
 let SPEED_MIN = 8

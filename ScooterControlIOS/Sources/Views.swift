@@ -674,7 +674,11 @@ struct ScooterPage: View {
             }
             Reveal(index: 2) {
                 Card(title: tr(de, "Lock", "Schloss") + " · " + modelLabel(ctrl.model, de)) {
-                    CommandGrid(items: Commands.lock(for: ctrl.model.id), enabled: ctrl.ready, selected: nil) { ctrl.sendCmd($0) }
+                    TText(tr(de, "Two variants. If one does nothing, use the other — your scooter only reacts to one.",
+                             "Zwei Varianten. Wenn eine nichts tut, nimm die andere — dein Roller reagiert nur auf eine."),
+                          size: 13, color: th.sub)
+                    CommandGrid(items: Commands.lockA, enabled: ctrl.ready, selected: nil) { ctrl.sendCmd($0) }
+                    CommandGrid(items: Commands.lockB, enabled: ctrl.ready, selected: nil) { ctrl.sendCmd($0) }
                 }
             }
         }
