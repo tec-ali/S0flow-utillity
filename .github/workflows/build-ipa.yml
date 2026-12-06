@@ -79,19 +79,26 @@ jobs:
       - name: Package IPA
         run: |
           app="ScooterControlIOS/build/Build/Products/Release-iphoneos/ScooterControl.app"
-          test -d "$app"
-          mkdir -p ipa_out/Payload
-          cp -R "$app" ipa_out/Payload/
+          test -f "$app/Info.plist"
+          test -f "$app/ScooterControl"
+          rm -rf ipa_out && mkdir -p ipa_out/Payload
+          ditto "$app" ipa_out/Payload/ScooterControl.app
+          xattr -cr ipa_out/Payload
+          find ipa_out/Payload -name ".DS_Store" -delete
           cd ipa_out
-          zip -qry "ScooterControl-${APP_VERSION}.${{ github.run_number }}.ipa" Payload
+          zip -qr -X ScooterControl.ipa Payload
           rm -rf Payload
-          ls -l
+          unzip -tq ScooterControl.ipa
+          unzip -l ScooterControl.ipa > /tmp/ipa_list.txt
+          grep -q "Payload/ScooterControl.app/Info.plist" /tmp/ipa_list.txt
+          head -n 8 /tmp/ipa_list.txt
+          ls -l ScooterControl.ipa
 
-      - name: Upload IPA artifact
-        uses: actions/upload-artifact@v6
+      - name: Upload IPA (direkt als .ipa, nicht gezippt)
+        uses: actions/upload-artifact@v7
         with:
-          name: ScooterControl-IPA
-          path: ipa_out/*.ipa
+          path: ipa_out/ScooterControl.ipa
+          archive: false
           if-no-files-found: error
           retention-days: 30
 
@@ -103,7 +110,7 @@ jobs:
           tag_name: ios-v${{ env.APP_VERSION }}.${{ github.run_number }}
           target_commitish: ${{ github.sha }}
           name: Scooter Control iOS ${{ env.APP_VERSION }}.${{ github.run_number }}
-          files: ipa_out/*.ipa
+          files: ipa_out/ScooterControl.ipa
           make_latest: false
 
       - name: Add download link to summary
