@@ -124,6 +124,7 @@ struct TelemetryCard: View {
     var body: some View {
         let t = ctrl.telemetry
         Card(title: tr(de, "Battery & power", "Akku & Leistung") + (ctrl.demoTelemetry ? " · DEMO" : "")) {
+            BatteryBar(de: de, pct: t.batteryPct)
             HStack(spacing: 10) {
                 TeleTile(label: tr(de, "Voltage", "Spannung"), value: TelemetryFormatter.voltage(t))
                 TeleTile(label: tr(de, "Current", "Strom"), value: TelemetryFormatter.current(t))
@@ -136,6 +137,49 @@ struct TelemetryCard: View {
                       size: 12, color: th.sub)
             }
         }
+    }
+}
+
+/// Akkustand als Zahl und Balken; Farbe wechselt bei wenig Ladung.
+struct BatteryBar: View {
+    @EnvironmentObject var th: ThemeStore
+    let de: Bool
+    let pct: Int?
+
+    private var icon: String {
+        guard let p = pct else { return "battery.0" }
+        if p >= 88 { return "battery.100" }
+        if p >= 63 { return "battery.75" }
+        if p >= 38 { return "battery.50" }
+        if p >= 13 { return "battery.25" }
+        return "battery.0"
+    }
+
+    var body: some View {
+        let frac = Double(pct ?? 0) / 100
+        let low = (pct ?? 100) <= 15
+        let color = pct == nil ? th.sub : (low ? th.warn : th.a)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundColor(color)
+                TText(tr(de, "Battery", "Akku"), size: 14, color: th.sub)
+                Spacer()
+                Text(TelemetryFormatter.battery(ScooterTelemetry(batteryPct: pct)))
+                    .font(sf(22, .bold).monospacedDigit())
+                    .foregroundColor(pct == nil ? th.sub : th.text)
+                    .contentTransition(.numericText())
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(th.raised)
+                    Capsule().fill(color).frame(width: max(0, g.size.width * frac))
+                }
+            }
+            .frame(height: 10)
+        }
+        .animation(.spring(response: 0.5, dampingFraction: 0.85), value: pct)
     }
 }
 
@@ -231,6 +275,56 @@ struct CodesPage: View {
                     }
                 }
                 .animation(pageSpring, value: view.id)
+            }
+        }
+    }
+}
+
+/// Treffer der automatischen Suche: Wert, Schwankung und Fundort, mit Übernehmen-Knopf.
+struct CandidateList: View {
+    @EnvironmentObject var th: ThemeStore
+    let de: Bool
+    let list: [ValueCandidate]
+    let unit: String
+    let frameCount: Int
+    let onApply: (ValueCandidate) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if frameCount < 3 {
+                TText(tr(de, "Not enough data yet. Wait a few seconds while connected and try again.",
+                         "Noch zu wenig Daten. Ein paar Sekunden verbunden bleiben und nochmal suchen."),
+                      size: 13, color: th.warn)
+            } else if list.isEmpty {
+                TText(tr(de, "Nothing found. Check Live Frames whether the scooter sends data, or enter the values by hand.",
+                         "Nichts gefunden. Prüfe unter Live Frames, ob der Roller Daten sendet, oder trage die Werte von Hand ein."),
+                      size: 13, color: th.warn)
+            } else {
+                TText(tr(de, "\(list.count) found. Tap the one that fits:", "\(list.count) gefunden. Tippe den passenden an:"),
+                      size: 13, color: th.sub)
+                ForEach(list.prefix(12)) { c in
+                    Button {
+                        Haptics.tap()
+                        onApply(c)
+                    } label: {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(fmt1(c.value) + " " + unit)
+                                    .font(sf(17, .bold).monospacedDigit())
+                                    .foregroundColor(th.text)
+                                TText("CMD \(c.cmdHex) · Offset \(c.offset) · \(c.bytes) Byte · ÷\(c.divText)", size: 12, color: th.sub)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                                TText(fmt1(c.minValue) + " … " + fmt1(c.maxValue) + " " + unit, size: 11, color: th.sub)
+                            }
+                            Spacer()
+                            TText(tr(de, "Use", "Übernehmen"), size: 14, weight: .semibold, color: th.a)
+                        }
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(th.raised))
+                    }
+                    .buttonStyle(PressStyle())
+                }
             }
         }
     }

@@ -671,6 +671,8 @@ struct SourcePage: View {
     @EnvironmentObject var th: ThemeStore
     let de: Bool
     @State private var saved = false
+    @State private var voltFound: [ValueCandidate]? = nil
+    @State private var curFound: [ValueCandidate]? = nil
 
     var body: some View {
         VStack(spacing: 14) {
@@ -704,6 +706,23 @@ struct SourcePage: View {
                         Field(label: tr(de, "Divisor", "Teiler"), text: $ctrl.voltDiv, keyboard: .decimalPad)
                     }
                     InfoRow(label: tr(de, "Read now", "Aktuell gelesen"), value: TelemetryFormatter.voltage(ctrl.telemetry))
+                    TText(tr(de, "Connect, wait a few seconds with the scooter switched on, then search. Pick the value that matches your battery (about 36–42 V for 36 V, 44–54 V for 48 V).",
+                             "Verbinden, ein paar Sekunden mit eingeschaltetem Roller warten, dann suchen. Nimm den Wert, der zu deinem Akku passt (ca. 36–42 V bei 36 V, 44–54 V bei 48 V)."),
+                          size: 12, color: th.sub)
+                    Btn(text: tr(de, "Find voltage automatically", "Spannung automatisch finden"), icon: "sparkle.magnifyingglass",
+                        enabled: ctrl.link == .connected) {
+                        withAnimation(pageSpring) { voltFound = ctrl.voltageCandidates() }
+                    }
+                    if let list = voltFound {
+                        CandidateList(de: de, list: list, unit: "V", frameCount: ctrl.recentFrameCount) { c in
+                            ctrl.applyVoltage(c)
+                            withAnimation(pageSpring) {
+                                voltFound = nil
+                                saved = true
+                            }
+                        }
+                        .transition(slide)
+                    }
                 }
             }
             Reveal(index: 2) {
@@ -721,13 +740,43 @@ struct SourcePage: View {
                               selected: ctrl.curSigned) { v in ctrl.curSigned = v }
                     InfoRow(label: tr(de, "Read now", "Aktuell gelesen"), value: TelemetryFormatter.current(ctrl.telemetry))
                     InfoRow(label: tr(de, "Power (V × A)", "Leistung (V × A)"), value: TelemetryFormatter.power(ctrl.telemetry))
+                    TText(tr(de, "Current only shows up while it changes: put the scooter on its stand (wheel in the air), give some throttle for a few seconds, then search.",
+                             "Strom erkennt man nur, wenn er sich ändert: Roller aufbocken (Rad in der Luft), ein paar Sekunden Gas geben, dann suchen."),
+                          size: 12, color: th.sub)
+                    Btn(text: tr(de, "Find current automatically", "Strom automatisch finden"), icon: "sparkle.magnifyingglass",
+                        enabled: ctrl.link == .connected) {
+                        withAnimation(pageSpring) { curFound = ctrl.currentCandidates() }
+                    }
+                    if let list = curFound {
+                        CandidateList(de: de, list: list, unit: "A", frameCount: ctrl.recentFrameCount) { c in
+                            ctrl.applyCurrent(c)
+                            withAnimation(pageSpring) {
+                                curFound = nil
+                                saved = true
+                            }
+                        }
+                        .transition(slide)
+                    }
                     saveButton
                 }
             }
             Reveal(index: 3) {
+                Card(title: tr(de, "Battery (%)", "Akku (%)")) {
+                    TText(tr(de, "One byte, value is the charge in percent. Leave CMD empty to switch it off.",
+                             "Ein Byte, der Wert ist direkt der Ladestand in Prozent. CMD leer lassen zum Abschalten."),
+                          size: 13, color: th.sub)
+                    HStack(spacing: 10) {
+                        Field(label: "CMD (hex)", text: $ctrl.batCmd)
+                        Field(label: "Offset", text: $ctrl.batOffset, keyboard: .numberPad)
+                    }
+                    InfoRow(label: tr(de, "Read now", "Aktuell gelesen"), value: TelemetryFormatter.battery(ctrl.telemetry))
+                    saveButton
+                }
+            }
+            Reveal(index: 4) {
                 Card(title: tr(de, "Test data", "Testdaten")) {
-                    TText(tr(de, "Shows simulated voltage and current so you can test the display without a scooter.",
-                             "Zeigt simulierte Spannung und Strom, damit du die Anzeige ohne Scooter testen kannst."),
+                    TText(tr(de, "Shows simulated voltage, current and battery so you can test the display without a scooter.",
+                             "Zeigt simulierte Spannung, Strom und Akku, damit du die Anzeige ohne Scooter testen kannst."),
                           size: 13, color: th.sub)
                     Segmented(items: [SegItem(value: false, icon: nil, label: tr(de, "Off", "Aus")),
                                       SegItem(value: true, icon: nil, label: tr(de, "On", "An"))],
@@ -741,7 +790,8 @@ struct SourcePage: View {
     private var sourceKey: String {
         [ctrl.speedCmd, ctrl.speedOffset, ctrl.speedBytes, ctrl.speedDiv,
          ctrl.voltCmd, ctrl.voltOffset, ctrl.voltBytes, ctrl.voltDiv,
-         ctrl.curCmd, ctrl.curOffset, ctrl.curBytes, ctrl.curDiv, ctrl.curSigned ? "1" : "0"].joined(separator: "|")
+         ctrl.curCmd, ctrl.curOffset, ctrl.curBytes, ctrl.curDiv, ctrl.curSigned ? "1" : "0",
+         ctrl.batCmd, ctrl.batOffset].joined(separator: "|")
     }
 
     private var saveButton: some View {

@@ -64,6 +64,8 @@ final class ScooterController: NSObject, ObservableObject {
     @Published var curBytes: String
     @Published var curDiv: String
     @Published var curSigned: Bool
+    @Published var batCmd: String
+    @Published var batOffset: String
 
     /// Modell, nach dem sich der km/h-Bereich richtet (zuletzt benutzter Roller).
     @Published private(set) var model: ScooterModel
@@ -88,6 +90,7 @@ final class ScooterController: NSObject, ObservableObject {
     private var writeBusy = false
     private let parser = FrameParser()
     private var framesBuf: [Int: FrameInfo] = [:]
+    private var recentFrames: [Int: [[Int]]] = [:]
     private var logBuf: [String] = []
     private var publishPending = false
     private let timeFmt: DateFormatter = {
@@ -123,15 +126,19 @@ final class ScooterController: NSObject, ObservableObject {
         _speedOffset = Published(initialValue: d.string(forKey: "speedOffset") ?? "5")
         _speedBytes = Published(initialValue: d.string(forKey: "speedBytes") ?? "2")
         _speedDiv = Published(initialValue: d.string(forKey: "speedDiv") ?? "10")
-        _voltCmd = Published(initialValue: d.string(forKey: "voltCmd") ?? "")
-        _voltOffset = Published(initialValue: d.string(forKey: "voltOffset") ?? "5")
-        _voltBytes = Published(initialValue: d.string(forKey: "voltBytes") ?? "2")
-        _voltDiv = Published(initialValue: d.string(forKey: "voltDiv") ?? "100")
-        _curCmd = Published(initialValue: d.string(forKey: "curCmd") ?? "")
-        _curOffset = Published(initialValue: d.string(forKey: "curOffset") ?? "7")
-        _curBytes = Published(initialValue: d.string(forKey: "curBytes") ?? "2")
-        _curDiv = Published(initialValue: d.string(forKey: "curDiv") ?? "100")
-        _curSigned = Published(initialValue: d.object(forKey: "curSigned") as? Bool ?? true)
+        // SoFlow-Statusframe D5 15 1D …: Tempo Byte 5–6, Spannung Byte 7–8, Strom Byte 9–10, jeweils ÷ 10.
+        _voltCmd = Published(initialValue: d.string(forKey: "voltCmd_v2") ?? "1D")
+        _voltOffset = Published(initialValue: d.string(forKey: "voltOffset_v2") ?? "7")
+        _voltBytes = Published(initialValue: d.string(forKey: "voltBytes_v2") ?? "2")
+        _voltDiv = Published(initialValue: d.string(forKey: "voltDiv_v2") ?? "10")
+        _curCmd = Published(initialValue: d.string(forKey: "curCmd_v2") ?? "1D")
+        _curOffset = Published(initialValue: d.string(forKey: "curOffset_v2") ?? "9")
+        _curBytes = Published(initialValue: d.string(forKey: "curBytes_v2") ?? "2")
+        _curDiv = Published(initialValue: d.string(forKey: "curDiv_v2") ?? "10")
+        _curSigned = Published(initialValue: d.object(forKey: "curSigned_v2") as? Bool ?? true)
+        // Akkustand: 1 Byte an Position 19 im selben Frame, Wert direkt in Prozent.
+        _batCmd = Published(initialValue: d.string(forKey: "batCmd") ?? "1D")
+        _batOffset = Published(initialValue: d.string(forKey: "batOffset") ?? "19")
         let m = ScooterModels.byId(d.string(forKey: "lastModelId")) ?? ScooterModels.generic
         _model = Published(initialValue: m)
         _limitValue = Published(initialValue: clampInt(d.object(forKey: "limitValue") as? Int ?? 22, m.minKmh, m.maxKmh))
@@ -269,6 +276,35 @@ final class ScooterController: NSObject, ObservableObject {
         connect(found[uuid] ?? FoundDevice(id: uuid, name: s.btName, rssi: 0))
     }
 
+    // MARK: Volt/Ampere automatisch finden
+
+    var recentFrameCount: Int { recentFrames.values.map { $0.count }.max() ?? 0 }
+
+    func voltageCandidates() -> [ValueCandidate] { findVoltageCandidates(recentFrames) }
+
+    func currentCandidates() -> [ValueCandidate] { findCurrentCandidates(recentFrames) }
+
+    func applyVoltage(_ c: ValueCandidate) {
+        if demoTelemetry { setDemo(false) }
+        voltCmd = c.cmdHex
+        voltOffset = String(c.offset)
+        voltBytes = String(c.bytes)
+        voltDiv = c.divText
+        saveSpeedSource()
+        log("Voltage source CMD \(c.cmdHex) offset \(c.offset) bytes \(c.bytes) div \(c.divText)")
+    }
+
+    func applyCurrent(_ c: ValueCandidate) {
+        if demoTelemetry { setDemo(false) }
+        curCmd = c.cmdHex
+        curOffset = String(c.offset)
+        curBytes = String(c.bytes)
+        curDiv = c.divText
+        curSigned = true
+        saveSpeedSource()
+        log("Current source CMD \(c.cmdHex) offset \(c.offset) bytes \(c.bytes) div \(c.divText)")
+    }
+
     // MARK: Testdaten
 
     func setDemo(_ on: Bool) {
@@ -289,7 +325,8 @@ final class ScooterController: NSObject, ObservableObject {
         guard demoTelemetry else { return }
         demoA = min(max(demoA + (Float.random(in: 0..<1) - 0.45) * 2.5, -3), 18)
         demoV = min(max(demoV - demoA * 0.004 + (Float.random(in: 0..<1) - 0.5) * 0.1, 33), 42)
-        telemetry = ScooterTelemetry(voltageV: demoV, currentA: demoA)
+        let pct = Int(((demoV - 33) / (42 - 33) * 100).rounded())
+        telemetry = ScooterTelemetry(voltageV: demoV, currentA: demoA, batteryPct: min(max(pct, 0), 100))
     }
 
     // MARK: Scannen
@@ -384,6 +421,7 @@ final class ScooterController: NSObject, ObservableObject {
     private func resetSession() {
         parser.reset()
         framesBuf.removeAll()
+        recentFrames.removeAll()
         frames = [:]
         speedKmh = nil
         if !demoTelemetry { telemetry = ScooterTelemetry() }
@@ -553,16 +591,23 @@ final class ScooterController: NSObject, ObservableObject {
     private func onFrame(_ f: [Int]) {
         if f.count < 7 { return }
         let cmd = f[2]
+        var recent = recentFrames[cmd] ?? []
+        recent.append(f)
+        if recent.count > 40 { recent.removeFirst(recent.count - 40) }
+        recentFrames[cmd] = recent
         framesBuf[cmd] = FrameInfo(hex: hexBytes(f.map { UInt8($0 & 0xFF) }), count: (framesBuf[cmd]?.count ?? 0) + 1)
         schedulePublish()
         if !demoTelemetry {
             let vs = parseValueSource(cmd: voltCmd, offset: voltOffset, bytes: voltBytes, div: voltDiv, signed: false)
             let cs = parseValueSource(cmd: curCmd, offset: curOffset, bytes: curBytes, div: curDiv, signed: curSigned)
+            let bs = parseValueSource(cmd: batCmd, offset: batOffset, bytes: "1", div: "1", signed: false)
             let volt = extractValue(f, vs)
             let cur = extractValue(f, cs)
-            if volt != nil || cur != nil {
+            let bat = extractValue(f, bs).flatMap { $0 >= 0 && $0 <= 100 ? Int($0) : nil }
+            if volt != nil || cur != nil || bat != nil {
                 let next = ScooterTelemetry(voltageV: volt.map { Float($0) } ?? telemetry.voltageV,
-                                            currentA: cur.map { Float($0) } ?? telemetry.currentA)
+                                            currentA: cur.map { Float($0) } ?? telemetry.currentA,
+                                            batteryPct: bat ?? telemetry.batteryPct)
                 if next != telemetry { telemetry = next }
             }
         }
@@ -578,15 +623,17 @@ final class ScooterController: NSObject, ObservableObject {
         defaults.set(speedOffset, forKey: "speedOffset")
         defaults.set(speedBytes, forKey: "speedBytes")
         defaults.set(speedDiv, forKey: "speedDiv")
-        defaults.set(voltCmd, forKey: "voltCmd")
-        defaults.set(voltOffset, forKey: "voltOffset")
-        defaults.set(voltBytes, forKey: "voltBytes")
-        defaults.set(voltDiv, forKey: "voltDiv")
-        defaults.set(curCmd, forKey: "curCmd")
-        defaults.set(curOffset, forKey: "curOffset")
-        defaults.set(curBytes, forKey: "curBytes")
-        defaults.set(curDiv, forKey: "curDiv")
-        defaults.set(curSigned, forKey: "curSigned")
+        defaults.set(voltCmd, forKey: "voltCmd_v2")
+        defaults.set(voltOffset, forKey: "voltOffset_v2")
+        defaults.set(voltBytes, forKey: "voltBytes_v2")
+        defaults.set(voltDiv, forKey: "voltDiv_v2")
+        defaults.set(curCmd, forKey: "curCmd_v2")
+        defaults.set(curOffset, forKey: "curOffset_v2")
+        defaults.set(curBytes, forKey: "curBytes_v2")
+        defaults.set(curDiv, forKey: "curDiv_v2")
+        defaults.set(curSigned, forKey: "curSigned_v2")
+        defaults.set(batCmd, forKey: "batCmd")
+        defaults.set(batOffset, forKey: "batOffset")
     }
 
     // MARK: Cop Detection Ride
