@@ -761,9 +761,22 @@ struct SourcePage: View {
                 }
             }
             Reveal(index: 3) {
+                Card(title: tr(de, "Battery (%)", "Akku (%)")) {
+                    TText(tr(de, "One byte, value is the charge in percent. Leave CMD empty to switch it off.",
+                             "Ein Byte, der Wert ist direkt der Ladestand in Prozent. CMD leer lassen zum Abschalten."),
+                          size: 13, color: th.sub)
+                    HStack(spacing: 10) {
+                        Field(label: "CMD (hex)", text: $ctrl.batCmd)
+                        Field(label: "Offset", text: $ctrl.batOffset, keyboard: .numberPad)
+                    }
+                    InfoRow(label: tr(de, "Read now", "Aktuell gelesen"), value: TelemetryFormatter.battery(ctrl.telemetry))
+                    saveButton
+                }
+            }
+            Reveal(index: 4) {
                 Card(title: tr(de, "Test data", "Testdaten")) {
-                    TText(tr(de, "Shows simulated voltage and current so you can test the display without a scooter.",
-                             "Zeigt simulierte Spannung und Strom, damit du die Anzeige ohne Scooter testen kannst."),
+                    TText(tr(de, "Shows simulated voltage, current and battery so you can test the display without a scooter.",
+                             "Zeigt simulierte Spannung, Strom und Akku, damit du die Anzeige ohne Scooter testen kannst."),
                           size: 13, color: th.sub)
                     Segmented(items: [SegItem(value: false, icon: nil, label: tr(de, "Off", "Aus")),
                                       SegItem(value: true, icon: nil, label: tr(de, "On", "An"))],
@@ -777,7 +790,8 @@ struct SourcePage: View {
     private var sourceKey: String {
         [ctrl.speedCmd, ctrl.speedOffset, ctrl.speedBytes, ctrl.speedDiv,
          ctrl.voltCmd, ctrl.voltOffset, ctrl.voltBytes, ctrl.voltDiv,
-         ctrl.curCmd, ctrl.curOffset, ctrl.curBytes, ctrl.curDiv, ctrl.curSigned ? "1" : "0"].joined(separator: "|")
+         ctrl.curCmd, ctrl.curOffset, ctrl.curBytes, ctrl.curDiv, ctrl.curSigned ? "1" : "0",
+         ctrl.batCmd, ctrl.batOffset].joined(separator: "|")
     }
 
     private var saveButton: some View {

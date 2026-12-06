@@ -64,6 +64,8 @@ final class ScooterController: NSObject, ObservableObject {
     @Published var curBytes: String
     @Published var curDiv: String
     @Published var curSigned: Bool
+    @Published var batCmd: String
+    @Published var batOffset: String
 
     /// Modell, nach dem sich der km/h-Bereich richtet (zuletzt benutzter Roller).
     @Published private(set) var model: ScooterModel
@@ -134,6 +136,9 @@ final class ScooterController: NSObject, ObservableObject {
         _curBytes = Published(initialValue: d.string(forKey: "curBytes_v2") ?? "2")
         _curDiv = Published(initialValue: d.string(forKey: "curDiv_v2") ?? "10")
         _curSigned = Published(initialValue: d.object(forKey: "curSigned_v2") as? Bool ?? true)
+        // Akkustand: 1 Byte an Position 19 im selben Frame, Wert direkt in Prozent.
+        _batCmd = Published(initialValue: d.string(forKey: "batCmd") ?? "1D")
+        _batOffset = Published(initialValue: d.string(forKey: "batOffset") ?? "19")
         let m = ScooterModels.byId(d.string(forKey: "lastModelId")) ?? ScooterModels.generic
         _model = Published(initialValue: m)
         _limitValue = Published(initialValue: clampInt(d.object(forKey: "limitValue") as? Int ?? 22, m.minKmh, m.maxKmh))
@@ -320,7 +325,8 @@ final class ScooterController: NSObject, ObservableObject {
         guard demoTelemetry else { return }
         demoA = min(max(demoA + (Float.random(in: 0..<1) - 0.45) * 2.5, -3), 18)
         demoV = min(max(demoV - demoA * 0.004 + (Float.random(in: 0..<1) - 0.5) * 0.1, 33), 42)
-        telemetry = ScooterTelemetry(voltageV: demoV, currentA: demoA)
+        let pct = Int(((demoV - 33) / (42 - 33) * 100).rounded())
+        telemetry = ScooterTelemetry(voltageV: demoV, currentA: demoA, batteryPct: min(max(pct, 0), 100))
     }
 
     // MARK: Scannen
@@ -594,11 +600,14 @@ final class ScooterController: NSObject, ObservableObject {
         if !demoTelemetry {
             let vs = parseValueSource(cmd: voltCmd, offset: voltOffset, bytes: voltBytes, div: voltDiv, signed: false)
             let cs = parseValueSource(cmd: curCmd, offset: curOffset, bytes: curBytes, div: curDiv, signed: curSigned)
+            let bs = parseValueSource(cmd: batCmd, offset: batOffset, bytes: "1", div: "1", signed: false)
             let volt = extractValue(f, vs)
             let cur = extractValue(f, cs)
-            if volt != nil || cur != nil {
+            let bat = extractValue(f, bs).flatMap { $0 >= 0 && $0 <= 100 ? Int($0) : nil }
+            if volt != nil || cur != nil || bat != nil {
                 let next = ScooterTelemetry(voltageV: volt.map { Float($0) } ?? telemetry.voltageV,
-                                            currentA: cur.map { Float($0) } ?? telemetry.currentA)
+                                            currentA: cur.map { Float($0) } ?? telemetry.currentA,
+                                            batteryPct: bat ?? telemetry.batteryPct)
                 if next != telemetry { telemetry = next }
             }
         }
@@ -623,6 +632,8 @@ final class ScooterController: NSObject, ObservableObject {
         defaults.set(curBytes, forKey: "curBytes_v2")
         defaults.set(curDiv, forKey: "curDiv_v2")
         defaults.set(curSigned, forKey: "curSigned_v2")
+        defaults.set(batCmd, forKey: "batCmd")
+        defaults.set(batOffset, forKey: "batOffset")
     }
 
     // MARK: Cop Detection Ride

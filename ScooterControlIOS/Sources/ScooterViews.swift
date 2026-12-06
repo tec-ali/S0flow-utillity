@@ -124,6 +124,7 @@ struct TelemetryCard: View {
     var body: some View {
         let t = ctrl.telemetry
         Card(title: tr(de, "Battery & power", "Akku & Leistung") + (ctrl.demoTelemetry ? " · DEMO" : "")) {
+            BatteryBar(de: de, pct: t.batteryPct)
             HStack(spacing: 10) {
                 TeleTile(label: tr(de, "Voltage", "Spannung"), value: TelemetryFormatter.voltage(t))
                 TeleTile(label: tr(de, "Current", "Strom"), value: TelemetryFormatter.current(t))
@@ -136,6 +137,49 @@ struct TelemetryCard: View {
                       size: 12, color: th.sub)
             }
         }
+    }
+}
+
+/// Akkustand als Zahl und Balken; Farbe wechselt bei wenig Ladung.
+struct BatteryBar: View {
+    @EnvironmentObject var th: ThemeStore
+    let de: Bool
+    let pct: Int?
+
+    private var icon: String {
+        guard let p = pct else { return "battery.0" }
+        if p >= 88 { return "battery.100" }
+        if p >= 63 { return "battery.75" }
+        if p >= 38 { return "battery.50" }
+        if p >= 13 { return "battery.25" }
+        return "battery.0"
+    }
+
+    var body: some View {
+        let frac = Double(pct ?? 0) / 100
+        let low = (pct ?? 100) <= 15
+        let color = pct == nil ? th.sub : (low ? th.warn : th.a)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundColor(color)
+                TText(tr(de, "Battery", "Akku"), size: 14, color: th.sub)
+                Spacer()
+                Text(TelemetryFormatter.battery(ScooterTelemetry(batteryPct: pct)))
+                    .font(sf(22, .bold).monospacedDigit())
+                    .foregroundColor(pct == nil ? th.sub : th.text)
+                    .contentTransition(.numericText())
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(th.raised)
+                    Capsule().fill(color).frame(width: max(0, g.size.width * frac))
+                }
+            }
+            .frame(height: 10)
+        }
+        .animation(.spring(response: 0.5, dampingFraction: 0.85), value: pct)
     }
 }
 

@@ -91,6 +91,8 @@ func modelLabel(_ m: ScooterModel, _ de: Bool) -> String {
 struct ScooterTelemetry: Equatable {
     var voltageV: Float? = nil
     var currentA: Float? = nil
+    /// Akkustand in Prozent (0–100), so wie der Roller ihn meldet.
+    var batteryPct: Int? = nil
 }
 
 enum TelemetryFormatter {
@@ -106,6 +108,11 @@ enum TelemetryFormatter {
     static func current(_ t: ScooterTelemetry) -> String {
         guard let a = t.currentA else { return empty }
         return String(format: "%.1f", locale: us, Double(a)) + " A"
+    }
+
+    static func battery(_ t: ScooterTelemetry) -> String {
+        guard let b = t.batteryPct else { return empty }
+        return "\(b) %"
     }
 
     static func power(_ t: ScooterTelemetry) -> String {
