@@ -140,7 +140,7 @@ func extractValue(_ frame: [Int], _ src: ValueSource) -> Double? {
     if frame.count < 3 || src.offset < 0 || src.div == 0 { return nil }
     if src.bytes != 1 && src.bytes != 2 { return nil }
     if frame.count < src.offset + src.bytes { return nil }
-    if frame[0] != 0xD5 && frame[2] != want { return nil }
+    if frame[2] != want { return nil }
     var raw = 0
     for i in 0..<src.bytes { raw = (raw << 8) | frame[src.offset + i] }
     if src.signed {
@@ -149,4 +149,70 @@ func extractValue(_ frame: [Int], _ src: ValueSource) -> Double? {
     }
     let v = Double(raw) / src.div
     return v.isFinite ? v : nil
+}
+
+/// Ein möglicher Fundort für einen Messwert, aus echten Frames ermittelt.
+struct ValueCandidate: Identifiable, Equatable {
+    let cmd: Int
+    let offset: Int
+    let bytes: Int
+    let div: Double
+    let value: Double
+    let minValue: Double
+    let maxValue: Double
+    var id: String { "\(cmd)-\(offset)-\(bytes)-\(div)" }
+    var cmdHex: String { String(format: "%02X", cmd) }
+    var divText: String { div == div.rounded() ? String(Int(div)) : String(div) }
+}
+
+/// Sucht in den zuletzt empfangenen Frames nach Werten, die wie eine Akkuspannung aussehen:
+/// im Bereich 20–100 V und über mehrere Frames hinweg nahezu konstant.
+func findVoltageCandidates(_ framesByCmd: [Int: [[Int]]]) -> [ValueCandidate] {
+    var out: [ValueCandidate] = []
+    for (cmd, frames) in framesByCmd where frames.count >= 3 {
+        let len = frames.map { $0.count }.min() ?? 0
+        if len < 5 { continue }
+        for bytes in [2, 1] {
+            let divs: [Double] = bytes == 2 ? [100, 10] : [1]
+            for offset in 3..<(len - bytes + 1) {
+                for div in divs {
+                    let src = ValueSource(cmd: cmd, offset: offset, bytes: bytes, div: div, signed: false)
+                    let vals = frames.compactMap { extractValue($0, src) }
+                    guard vals.count == frames.count, let lo = vals.min(), let hi = vals.max(), let last = vals.last else { continue }
+                    if lo < 20 || hi > 100 || hi - lo > 1.5 { continue }
+                    out.append(ValueCandidate(cmd: cmd, offset: offset, bytes: bytes, div: div, value: last, minValue: lo, maxValue: hi))
+                }
+            }
+        }
+    }
+    return out.sorted { a, b in
+        if a.bytes != b.bytes { return a.bytes > b.bytes }
+        if a.div != b.div { return a.div > b.div }
+        if a.cmd != b.cmd { return a.cmd < b.cmd }
+        return a.offset < b.offset
+    }
+}
+
+/// Sucht Werte, die wie ein Strom aussehen: 2 Byte mit Vorzeichen, Betrag unter 60 A,
+/// und sie haben sich während der Aufnahme verändert (also beim Fahren/Gasgeben).
+func findCurrentCandidates(_ framesByCmd: [Int: [[Int]]]) -> [ValueCandidate] {
+    var out: [ValueCandidate] = []
+    for (cmd, frames) in framesByCmd where frames.count >= 3 {
+        let len = frames.map { $0.count }.min() ?? 0
+        if len < 5 { continue }
+        for offset in 3..<(len - 1) {
+            for div in [100.0, 10.0] {
+                let src = ValueSource(cmd: cmd, offset: offset, bytes: 2, div: div, signed: true)
+                let vals = frames.compactMap { extractValue($0, src) }
+                guard vals.count == frames.count, let lo = vals.min(), let hi = vals.max(), let last = vals.last else { continue }
+                if lo < -60 || hi > 60 || hi - lo < 0.3 { continue }
+                out.append(ValueCandidate(cmd: cmd, offset: offset, bytes: 2, div: div, value: last, minValue: lo, maxValue: hi))
+            }
+        }
+    }
+    return out.sorted { a, b in
+        if a.div != b.div { return a.div > b.div }
+        if a.cmd != b.cmd { return a.cmd < b.cmd }
+        return a.offset < b.offset
+    }
 }

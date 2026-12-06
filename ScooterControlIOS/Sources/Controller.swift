@@ -88,6 +88,7 @@ final class ScooterController: NSObject, ObservableObject {
     private var writeBusy = false
     private let parser = FrameParser()
     private var framesBuf: [Int: FrameInfo] = [:]
+    private var recentFrames: [Int: [[Int]]] = [:]
     private var logBuf: [String] = []
     private var publishPending = false
     private let timeFmt: DateFormatter = {
@@ -269,6 +270,35 @@ final class ScooterController: NSObject, ObservableObject {
         connect(found[uuid] ?? FoundDevice(id: uuid, name: s.btName, rssi: 0))
     }
 
+    // MARK: Volt/Ampere automatisch finden
+
+    var recentFrameCount: Int { recentFrames.values.map { $0.count }.max() ?? 0 }
+
+    func voltageCandidates() -> [ValueCandidate] { findVoltageCandidates(recentFrames) }
+
+    func currentCandidates() -> [ValueCandidate] { findCurrentCandidates(recentFrames) }
+
+    func applyVoltage(_ c: ValueCandidate) {
+        if demoTelemetry { setDemo(false) }
+        voltCmd = c.cmdHex
+        voltOffset = String(c.offset)
+        voltBytes = String(c.bytes)
+        voltDiv = c.divText
+        saveSpeedSource()
+        log("Voltage source CMD \(c.cmdHex) offset \(c.offset) bytes \(c.bytes) div \(c.divText)")
+    }
+
+    func applyCurrent(_ c: ValueCandidate) {
+        if demoTelemetry { setDemo(false) }
+        curCmd = c.cmdHex
+        curOffset = String(c.offset)
+        curBytes = String(c.bytes)
+        curDiv = c.divText
+        curSigned = true
+        saveSpeedSource()
+        log("Current source CMD \(c.cmdHex) offset \(c.offset) bytes \(c.bytes) div \(c.divText)")
+    }
+
     // MARK: Testdaten
 
     func setDemo(_ on: Bool) {
@@ -384,6 +414,7 @@ final class ScooterController: NSObject, ObservableObject {
     private func resetSession() {
         parser.reset()
         framesBuf.removeAll()
+        recentFrames.removeAll()
         frames = [:]
         speedKmh = nil
         if !demoTelemetry { telemetry = ScooterTelemetry() }
@@ -553,6 +584,10 @@ final class ScooterController: NSObject, ObservableObject {
     private func onFrame(_ f: [Int]) {
         if f.count < 7 { return }
         let cmd = f[2]
+        var recent = recentFrames[cmd] ?? []
+        recent.append(f)
+        if recent.count > 40 { recent.removeFirst(recent.count - 40) }
+        recentFrames[cmd] = recent
         framesBuf[cmd] = FrameInfo(hex: hexBytes(f.map { UInt8($0 & 0xFF) }), count: (framesBuf[cmd]?.count ?? 0) + 1)
         schedulePublish()
         if !demoTelemetry {
