@@ -7,7 +7,7 @@ struct ScooterControlApp: App {
     @StateObject private var theme = ThemeStore()
 
     var body: some Scene {
-        WindowGroup { ContentView(ctrl: ctrl).environmentObject(theme) }
+        WindowGroup { RootView(ctrl: ctrl).environmentObject(theme) }
     }
 }
 
