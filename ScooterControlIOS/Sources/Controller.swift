@@ -306,7 +306,7 @@ final class ScooterController: NSObject, ObservableObject {
         guard let uuid = UUID(uuidString: s.deviceId) else { return }
         guard let c = central else {
             pendingSaved = s
-            central = CBCentralManager(delegate: self, queue: nil)
+            central = makeCentral()
             return
         }
         switch c.state {
@@ -386,7 +386,7 @@ final class ScooterController: NSObject, ObservableObject {
         guard link == .offline else { return }
         guard let c = central else {
             pendingScan = true
-            central = CBCentralManager(delegate: self, queue: nil)
+            central = makeCentral()
             return
         }
         switch c.state {
@@ -844,6 +844,12 @@ extension ScooterController: CBCentralManagerDelegate, CBPeripheralDelegate {
         }
     }
 
+    func centralManager(_ c: CBCentralManager, willRestoreState dict: [String: Any]) {
+        let ps = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
+        for p in ps { known[p.identifier] = p }
+        log("Restored \(ps.count) peripheral(s)")
+    }
+
     func centralManager(_ c: CBCentralManager, didDiscover p: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let r = RSSI.intValue
         if r == 127 { return }
@@ -1023,7 +1029,15 @@ extension ScooterController {
         sendCmd(Commands.parkPair(model.id).unlock)
     }
 
+    /// Mit Restore-ID, damit iOS die App bei einer wartenden Roller-Verbindung wieder starten kann.
+    fileprivate func makeCentral() -> CBCentralManager {
+        CBCentralManager(delegate: self, queue: nil, options: [CBCentralManagerOptionRestoreIdentifierKey: "scootercontrol.central"])
+    }
+
     fileprivate func parkStart() {
+        if central == nil { central = makeCentral() }
+        if location.authorizationStatus == .authorizedWhenInUse { location.requestAlwaysAuthorization() }
+        if CLLocationManager.significantLocationChangeMonitoringAvailable() { location.startMonitoringSignificantLocationChanges() }
         startLocation()
         parkTimer?.invalidate()
         parkTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.parkTick() }
@@ -1043,6 +1057,7 @@ extension ScooterController {
         parkDeviceId = nil
         defaults.removeObject(forKey: "parkLockedAt")
         defaults.removeObject(forKey: "parkDeviceId")
+        location.stopMonitoringSignificantLocationChanges()
         startLocation()
     }
 
