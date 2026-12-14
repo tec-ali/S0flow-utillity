@@ -54,6 +54,18 @@ final class ScooterController: NSObject, ObservableObject {
     @Published private(set) var idleSeconds = 0
     @Published private(set) var locState: LocState = .standby
     @Published private(set) var lastLocation = "-"
+    // Parkplatz-Automatik
+    @Published private(set) var parkSpot: ParkSpot? = nil
+    @Published private(set) var parkArmed = false
+    @Published private(set) var parkRadius = 50
+    @Published private(set) var parkLockMin = 2
+    @Published private(set) var parkUnlockMin = 10
+    @Published private(set) var parkDistance: Double? = nil
+    @Published private(set) var parkInside = false
+    @Published private(set) var parkNeedsLeave = false
+    @Published private(set) var parkLockedAt: Date? = nil
+    @Published private(set) var parkLockRemaining: Int? = nil
+    @Published private(set) var parkUnlockRemaining: Int? = nil
 
     @Published private(set) var telemetry = ScooterTelemetry()
     @Published private(set) var demoTelemetry = false
@@ -119,6 +131,12 @@ final class ScooterController: NSObject, ObservableObject {
     private var demoV: Float = 41.2
     private var demoA: Float = 2.0
     private var pendingSaved: SavedScooter?
+    private var parkTimer: Timer?
+    private var parkInsideSince: Date?
+    private var parkDeviceId: String?
+    private var parkWatching = false
+    private var parkNextWatch: Date?
+    private var parkLastLoc: CLLocation?
 
     private static let skipServices: Set<CBUUID> = [CBUUID(string: "1800"), CBUUID(string: "1801")]
 
@@ -154,6 +172,8 @@ final class ScooterController: NSObject, ObservableObject {
         super.init()
         savedScooters = loadSavedScooters()
         location.delegate = self
+        loadPark()
+        if parkArmed { parkStart() }
     }
 
     var de: Bool { lang == .de }
@@ -419,9 +439,11 @@ final class ScooterController: NSObject, ObservableObject {
         needsModelPick = false
         link = .connecting
         connectTimer?.invalidate()
-        connectTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
-            self?.log("ERR connect timeout")
-            self?.onConnectFailed(-1)
+        if !parkWatching {
+            connectTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
+                self?.log("ERR connect timeout")
+                self?.onConnectFailed(-1)
+            }
         }
         central?.connect(p, options: nil)
         log("Connecting to " + (deviceName ?? ""))
@@ -477,6 +499,15 @@ final class ScooterController: NSObject, ObservableObject {
             link = .offline
             return
         }
+        parkWatching = false
+        if parkArmed && parkLockedAt != nil {
+            // Roller ist gesperrt und weg: kein Fehler, die Automatik verbindet sich zum Entsperren wieder.
+            log("Park: link down while locked")
+            needsModelPick = false
+            reconnectAttempt = 0
+            link = .offline
+            return
+        }
         log("Link down (status \(code))")
         if let id = lastDeviceId, let p = known[id], reconnectAttempt < MAX_RECONNECT {
             reconnectAttempt += 1
@@ -519,6 +550,7 @@ final class ScooterController: NSObject, ObservableObject {
         log("Services ok: \(w.count) writable, \(n.count) notify")
         for ch in n { p.setNotifyValue(true, for: ch) }
         connectTimer?.invalidate()
+        parkWatching = false
         reconnectAttempt = 0
         ready = chosen != nil
         link = .connected
@@ -561,7 +593,10 @@ final class ScooterController: NSObject, ObservableObject {
             log("ERR invalid hex: " + c.hex)
             return
         }
-        if sendBytes(d, c.name) && Commands.modes.contains(c) { lastMode = c.name }
+        if sendBytes(d, c.name) {
+            if Commands.modes.contains(c) { lastMode = c.name }
+            if c.name.hasPrefix("Unlock") { parkNoteUnlocked() }
+        }
     }
 
     @discardableResult
@@ -704,22 +739,27 @@ final class ScooterController: NSObject, ObservableObject {
         gpsKmh = nil
         rideTimer?.invalidate()
         rideTimer = nil
-        location.stopUpdatingLocation()
-        location.allowsBackgroundLocationUpdates = false
-        locState = .standby
         log("Ride stopped")
+        startLocation()
     }
 
     private func startLocation() {
         switch location.authorizationStatus {
         case .notDetermined:
+            if !rideActive && !parkArmed { locState = .standby; return }
             locState = .standby
             location.requestWhenInUseAuthorization()
         case .denied, .restricted:
             locState = .noPermission
         default:
-            location.desiredAccuracy = kCLLocationAccuracyBest
-            location.distanceFilter = kCLDistanceFilterNone
+            if !rideActive && !parkArmed {
+                location.stopUpdatingLocation()
+                location.allowsBackgroundLocationUpdates = false
+                locState = .standby
+                return
+            }
+            location.desiredAccuracy = rideActive ? kCLLocationAccuracyBest : kCLLocationAccuracyNearestTenMeters
+            location.distanceFilter = rideActive ? kCLDistanceFilterNone : 10
             location.pausesLocationUpdatesAutomatically = false
             location.allowsBackgroundLocationUpdates = true
             location.showsBackgroundLocationIndicator = true
@@ -870,11 +910,13 @@ extension ScooterController: CBCentralManagerDelegate, CBPeripheralDelegate {
 
 extension ScooterController: CLLocationManagerDelegate {
     func locationManagerDidChangeAuthorization(_ m: CLLocationManager) {
-        if rideActive && locState != .active { startLocation() }
+        if (rideActive || parkArmed) && locState != .active { startLocation() }
     }
 
     func locationManager(_ m: CLLocationManager, didUpdateLocations locs: [CLLocation]) {
-        guard rideActive, let loc = locs.last else { return }
+        guard let loc = locs.last else { return }
+        parkOnLocation(loc)
+        guard rideActive else { return }
         lastLocation = String(format: "%.5f, %.5f", loc.coordinate.latitude, loc.coordinate.longitude)
         gpsKmh = loc.speed >= 0 ? loc.speed * 3.6 : nil
         var moved = false
@@ -893,5 +935,198 @@ extension ScooterController: CLLocationManagerDelegate {
 
     func locationManager(_ m: CLLocationManager, didFailWithError error: Error) {
         if (error as NSError).code == CLError.Code.denied.rawValue { locState = .noPermission }
+    }
+}
+
+// MARK: Parkplatz-Automatik
+
+extension ScooterController {
+    var currentCoordinate: CLLocationCoordinate2D? {
+        parkLastLoc?.coordinate ?? location.location?.coordinate
+    }
+
+    fileprivate func loadPark() {
+        let d = defaults
+        if let lat = d.object(forKey: "parkLat") as? Double, let lon = d.object(forKey: "parkLon") as? Double {
+            parkSpot = ParkSpot(name: d.string(forKey: "parkName") ?? "", latitude: lat, longitude: lon)
+        }
+        parkArmed = d.bool(forKey: "parkArmed")
+        parkRadius = clampInt(d.object(forKey: "parkRadius") as? Int ?? 50, 10, 1000)
+        parkLockMin = clampInt(d.object(forKey: "parkLockMin") as? Int ?? 2, 0, 30)
+        parkUnlockMin = clampInt(d.object(forKey: "parkUnlockMin") as? Int ?? 10, 0, 120)
+        if let t = d.object(forKey: "parkLockedAt") as? Double { parkLockedAt = Date(timeIntervalSince1970: t) }
+        parkDeviceId = d.string(forKey: "parkDeviceId")
+        if parkLockedAt == nil { parkDeviceId = nil }
+    }
+
+    func requestLocationAccess() {
+        switch location.authorizationStatus {
+        case .notDetermined: location.requestWhenInUseAuthorization()
+        case .denied, .restricted: locState = .noPermission
+        default: location.requestLocation()
+        }
+    }
+
+    func setParkSpot(_ s: ParkSpot?) {
+        parkSpot = s
+        if let s = s {
+            defaults.set(s.latitude, forKey: "parkLat")
+            defaults.set(s.longitude, forKey: "parkLon")
+            defaults.set(s.name, forKey: "parkName")
+        } else {
+            defaults.removeObject(forKey: "parkLat")
+            defaults.removeObject(forKey: "parkLon")
+            defaults.removeObject(forKey: "parkName")
+        }
+        parkInsideSince = nil
+        parkLockRemaining = nil
+        parkNeedsLeave = false
+        parkRecompute()
+    }
+
+    func setParkArmed(_ on: Bool) {
+        if on == parkArmed { return }
+        parkArmed = on
+        defaults.set(on, forKey: "parkArmed")
+        if on {
+            parkNeedsLeave = false
+            parkStart()
+            log("Park: on")
+        } else {
+            parkStop()
+            log("Park: off")
+        }
+    }
+
+    func setParkRadius(_ m: Int) {
+        parkRadius = clampInt(m, 10, 1000)
+        defaults.set(parkRadius, forKey: "parkRadius")
+        parkRecompute()
+    }
+
+    func setParkLockMin(_ m: Int) {
+        parkLockMin = clampInt(m, 0, 30)
+        defaults.set(parkLockMin, forKey: "parkLockMin")
+    }
+
+    func setParkUnlockMin(_ m: Int) {
+        parkUnlockMin = clampInt(m, 0, 120)
+        defaults.set(parkUnlockMin, forKey: "parkUnlockMin")
+    }
+
+    /// Entsperren sofort (nur bei bestehender Verbindung), sonst Verbindung aufbauen.
+    func parkUnlockNow() {
+        guard ready, link == .connected else {
+            parkEnsureWatching()
+            return
+        }
+        sendCmd(Commands.parkPair(model.id).unlock)
+    }
+
+    fileprivate func parkStart() {
+        startLocation()
+        parkTimer?.invalidate()
+        parkTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.parkTick() }
+        parkRecompute()
+    }
+
+    fileprivate func parkStop() {
+        parkTimer?.invalidate()
+        parkTimer = nil
+        parkInsideSince = nil
+        parkWatching = false
+        parkNextWatch = nil
+        parkLockRemaining = nil
+        parkUnlockRemaining = nil
+        parkNeedsLeave = false
+        parkLockedAt = nil
+        parkDeviceId = nil
+        defaults.removeObject(forKey: "parkLockedAt")
+        defaults.removeObject(forKey: "parkDeviceId")
+        startLocation()
+    }
+
+    fileprivate func parkRecompute() {
+        guard parkArmed, let s = parkSpot, let loc = parkLastLoc else {
+            parkDistance = nil
+            parkInside = false
+            return
+        }
+        let d = loc.distance(from: CLLocation(latitude: s.latitude, longitude: s.longitude))
+        parkDistance = d
+        parkInside = d <= Double(parkRadius)
+        if !parkInside { parkNeedsLeave = false }
+    }
+
+    fileprivate func parkOnLocation(_ loc: CLLocation) {
+        if loc.horizontalAccuracy < 0 || loc.horizontalAccuracy > 150 { return }
+        parkLastLoc = loc
+        if parkArmed { parkRecompute() }
+    }
+
+    fileprivate func parkNoteUnlocked() {
+        if parkLockedAt != nil { log("Park: unlocked") }
+        parkLockedAt = nil
+        parkDeviceId = nil
+        parkWatching = false
+        parkUnlockRemaining = nil
+        defaults.removeObject(forKey: "parkLockedAt")
+        defaults.removeObject(forKey: "parkDeviceId")
+        parkInsideSince = nil
+        parkLockRemaining = nil
+        // Nicht gleich wieder sperren, solange du noch am Ort bist.
+        parkNeedsLeave = parkArmed && parkInside
+    }
+
+    fileprivate func parkTick() {
+        guard parkArmed else { return }
+        if let at = parkLockedAt {
+            let rem = max(Int(ceil(at.addingTimeInterval(TimeInterval(parkUnlockMin * 60)).timeIntervalSinceNow)), 0)
+            if parkUnlockRemaining != rem { parkUnlockRemaining = rem }
+            if parkLockRemaining != nil { parkLockRemaining = nil }
+            if rem == 0 {
+                if ready && link == .connected { parkUnlockNow() } else { parkEnsureWatching() }
+            }
+            return
+        }
+        if parkUnlockRemaining != nil { parkUnlockRemaining = nil }
+        guard parkSpot != nil, parkInside, ready, !parkNeedsLeave, (speedKmh ?? 0) < 1 else {
+            parkInsideSince = nil
+            if parkLockRemaining != nil { parkLockRemaining = nil }
+            return
+        }
+        let since = parkInsideSince ?? Date()
+        parkInsideSince = since
+        let rem = max(parkLockMin * 60 - Int(Date().timeIntervalSince(since)), 0)
+        if parkLockRemaining != rem { parkLockRemaining = rem }
+        if rem == 0 { parkSendLock() }
+    }
+
+    fileprivate func parkSendLock() {
+        parkInsideSince = nil
+        parkLockRemaining = nil
+        guard let id = connectedId else { return }
+        log("Park: auto lock")
+        let c = Commands.parkPair(model.id).lock
+        guard let d = hexToData(c.hex), sendBytes(d, c.name) else { return }
+        let now = Date()
+        parkLockedAt = now
+        parkDeviceId = id
+        defaults.set(now.timeIntervalSince1970, forKey: "parkLockedAt")
+        defaults.set(id, forKey: "parkDeviceId")
+    }
+
+    /// Nach dem Sperren: Verbindung zum Roller wieder aufbauen (wartet ohne Zeitlimit, bis er in Reichweite ist).
+    fileprivate func parkEnsureWatching() {
+        guard parkArmed, parkLockedAt != nil, let id = parkDeviceId else { return }
+        guard link == .offline, !parkWatching else { return }
+        if let t = parkNextWatch, t > Date() { return }
+        parkNextWatch = Date().addingTimeInterval(3)
+        guard let s = savedScooters.first(where: { $0.deviceId == id }) else { return }
+        parkWatching = true
+        userDisconnect = false
+        connectSaved(s)
+        if link == .offline { parkWatching = false }
+        notice = nil
     }
 }
