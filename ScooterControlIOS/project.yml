@@ -39,8 +39,8 @@ targets:
         UIUserInterfaceStyle: Dark
         UIRequiresFullScreen: true
         NSBluetoothAlwaysUsageDescription: Scooter Control verbindet sich per Bluetooth mit deinem Scooter, um Befehle zu senden und Live-Daten zu lesen.
-        NSLocationWhenInUseUsageDescription: Der Standort erkennt bei der Cop-Detection-Fahrt, ob du stehst oder fährst.
-        NSLocationAlwaysAndWhenInUseUsageDescription: Der Standort erkennt bei der Cop-Detection-Fahrt auch im Hintergrund, ob du stehst oder fährst.
+        NSLocationWhenInUseUsageDescription: Der Standort erkennt bei der Cop-Detection-Fahrt, ob du stehst oder fährst, und löst die Parkplatz-Automatik aus, auch wenn die App im Hintergrund ist.
+        NSLocationAlwaysAndWhenInUseUsageDescription: Der Standort erkennt auch im Hintergrund, ob du stehst oder fährst, und löst die Parkplatz-Automatik aus, auch wenn die App im Hintergrund ist.
         UIBackgroundModes:
           - bluetooth-central
           - location

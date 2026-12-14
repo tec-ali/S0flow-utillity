@@ -12,7 +12,7 @@ struct ScooterControlApp: App {
 }
 
 enum Page: String, CaseIterable, Identifiable {
-    case home, connection, cop, modes, codes, scooter, source, frames, hex, log, design, credits
+    case home, connection, cop, parking, modes, codes, scooter, source, frames, hex, log, design, credits
     var id: String { rawValue }
 
     var icon: String {
@@ -20,6 +20,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .home: return "speedometer"
         case .connection: return "antenna.radiowaves.left.and.right"
         case .cop: return "shield.fill"
+        case .parking: return "mappin.and.ellipse"
         case .modes: return "slider.horizontal.3"
         case .codes: return "list.number"
         case .scooter: return "scooter"
@@ -37,6 +38,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .home: return tr(de, "Dashboard", "Übersicht")
         case .connection: return tr(de, "Connection", "Verbindung")
         case .cop: return "Cop Mode"
+        case .parking: return tr(de, "Parking", "Parkplatz")
         case .modes: return tr(de, "Ride mode", "Fahrmodus")
         case .codes: return "km/h-Codes"
         case .scooter: return "Scooter"
@@ -215,7 +217,7 @@ struct SideMenu: View {
                 VStack(spacing: 2) {
                     ForEach(Array(Page.allCases.enumerated()), id: \.element) { i, p in
                         MenuRow(page: p, de: de, selected: p == current, index: i,
-                                dot: (p == .cop && ctrl.rideActive) || (p == .connection && ctrl.ready)) { go(p) }
+                                dot: (p == .cop && ctrl.rideActive) || (p == .parking && ctrl.parkArmed) || (p == .connection && ctrl.ready)) { go(p) }
                     }
                 }
             }
@@ -280,6 +282,7 @@ struct PageView: View {
         case .home: HomePage(ctrl: ctrl, de: de, go: go)
         case .connection: ConnectionPage(ctrl: ctrl, de: de)
         case .cop: CopPage(ctrl: ctrl, de: de)
+        case .parking: ParkingPage(ctrl: ctrl, de: de)
         case .modes: ModesPage(ctrl: ctrl, de: de)
         case .codes: CodesPage(ctrl: ctrl, de: de)
         case .scooter: ScooterPage(ctrl: ctrl, de: de)

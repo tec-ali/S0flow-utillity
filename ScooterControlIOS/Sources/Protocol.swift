@@ -39,6 +39,14 @@ enum Commands {
     ]
 }
 
+extension Commands {
+    /// Sperr-/Entsperr-Befehl für die Parkplatz-Automatik je nach Modell.
+    static func parkPair(_ modelId: String) -> (lock: Cmd, unlock: Cmd) {
+        let pair = modelId == "so4pro2" ? lockA : lock
+        return (pair[0], pair[1])
+    }
+}
+
 let SPEED_MIN = 8
 let SPEED_MAX = 30
 let MAX_RECONNECT = 4

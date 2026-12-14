@@ -15,6 +15,7 @@
 🔋 Battery & Power: Live voltage (V), current (A) and power (W = V × A), configurable data source, plus demo data for testing without a scooter.
 
 🚨 Cop Mode: Automatically resets the speed limit when you come to a stop — optionally even in the background.
+📍 Parking: Mark a place on the map (or search it); the scooter locks automatically after a set time there and unlocks again after a set time once it is found.
 
 🎛️ Ride Modes & Scooter Controls: Switch modes, adjust speed limits, and control core scooter settings.
 
