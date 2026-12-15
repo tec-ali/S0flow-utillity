@@ -131,6 +131,7 @@ final class ScooterController: NSObject, ObservableObject {
     private var demoV: Float = 41.2
     private var demoA: Float = 2.0
     private var pendingSaved: SavedScooter?
+    private let resetActivity = ResetActivityManager()
     private var parkTimer: Timer?
     private var parkInsideSince: Date?
     private var parkDeviceId: String?
@@ -739,6 +740,7 @@ final class ScooterController: NSObject, ObservableObject {
         gpsKmh = nil
         rideTimer?.invalidate()
         rideTimer = nil
+        resetActivity.cancel()
         log("Ride stopped")
         startLocation()
     }
@@ -796,14 +798,25 @@ final class ScooterController: NSObject, ObservableObject {
         evaluate()
         guard let since = idleSince else {
             idleSeconds = 0
+            resetActivity.cancel()
             return
         }
         let elapsed = Date().timeIntervalSince(since)
         idleSeconds = Int(elapsed)
+        let remaining = Int(ceil(Double(idleTimeoutSec) - elapsed))
+        let willReset = ready && lastAppliedLimit != autoResetKmh
+        if ready && remaining > 0 && remaining <= ResetActivityManager.showFromSeconds && willReset {
+            resetActivity.update(remaining: remaining, limit: autoResetKmh, scooter: deviceName ?? "Scooter", de: de)
+        } else if remaining > ResetActivityManager.showFromSeconds || !ready {
+            resetActivity.cancel()
+        }
         if ready && elapsed >= Double(idleTimeoutSec) {
             if lastAppliedLimit != autoResetKmh {
                 log("Idle \(idleTimeoutSec)s -> limit \(autoResetKmh) km/h")
                 setSpeedLimit(autoResetKmh, auto: true)
+                resetActivity.finish(limit: autoResetKmh, scooter: deviceName ?? "Scooter", de: de)
+            } else {
+                resetActivity.cancel()
             }
             idleSince = Date()
         }
