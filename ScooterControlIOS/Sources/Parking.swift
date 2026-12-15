@@ -171,7 +171,7 @@ struct ParkMapView: UIViewRepresentable {
                 ?? MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: id)
             v.annotation = annotation
             v.markerTintColor = parent.accent
-            v.glyphImageName = "scooter"
+            v.glyphImage = UIImage(systemName: "scooter")
             v.canShowCallout = true
             return v
         }
